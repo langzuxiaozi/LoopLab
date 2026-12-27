@@ -21,19 +21,28 @@
 
 Mac 把两处修改一起编进了同一个包。看完第一轮的结果，我接受了列表页的修改，只把详情页退回去，补了一句「保留文案，标题改成蓝色」。
 
+<p align="center">
+  <a href="../images/annotation-flow.svg"><img src="../images/annotation-flow.svg" width="440" alt="手机一起发送两条标注，Mac 同步并唤醒 Codex，合并构建后逐页复拍。验收时只将退回的那条送入下一轮。"></a>
+</p>
+
+<details>
+<summary>展开可缩放的 Mermaid 流程图</summary>
+
 ```mermaid
 flowchart TD
-    phone["iPhone 一起发送两条标注"] --> sync["Mac 同步本批标注"]
-    sync --> turn["App Server 唤醒专用线程"]
-    turn --> edit["Codex 用 MCP 领取标注"]
-    edit --> reply["修改源码，逐条答复"]
-    reply --> build["Mac 合并编译并安装"]
-    build --> capture["回到各自页面，逐页复拍"]
+    phone["发送两条标注"] --> sync["Mac 同步批次"]
+    sync --> turn["App Server<br/>唤醒专用线程"]
+    turn --> edit["Codex 通过 MCP<br/>领取本批标注"]
+    edit --> reply["改码并逐条答复"]
+    reply --> build["合并编译安装"]
+    build --> capture["逐页恢复和复拍"]
     capture --> review{"逐条验收"}
     review -->|接受| done["关闭这一条"]
     review -->|退回| revise["给原标注追加要求"]
     revise --> sync
 ```
+
+</details>
 
 这次修改里，有两个细节影响了后面的实现。详情页标题是个没有 `accessibilityIdentifier` 的 SwiftUI `Text`。等到第二轮，连第一张截图里的「散步笔记」这几个字，在源码里也已经搜不到了。
 
