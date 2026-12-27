@@ -1,0 +1,206 @@
+#!/usr/bin/python3
+"""所有写操作共用排它锁，Mac 窗口和手动终端看到相同状态。"""
+import argparse
+import json
+import os
+from pathlib import Path
+import projects
+import signal
+import sys
+from common import HOME, CONFIG, Problem, exclusive, identifier, read, save, selection, status, storage
+from target import Target, configure, devices, compile_overlay
+from workflow import Queue, snapshot
+from xcode import inspect, settings, project_file, pin_source
+
+
+def options():
+    parser = argparse.ArgumentParser(description="LoopLab 本地 iOS 标注与修复")
+    sub = parser.add_subparsers(dest="op", required=True)
+    for name in ("devices", "snapshot", "projects", "sync", "run", "retry", "release-session"):
+        sub.add_parser(name)
+    p = sub.add_parser("inspect")
+    p.add_argument("--project",required=True)
+    p = sub.add_parser("discover", help="只读识别设备对应的 App、源码范围和签名团队")
+    p.add_argument("--project", required=True)
+    p.add_argument("--device", required=True)
+    p.add_argument("--platform", choices=["sim", "device"])
+    p.add_argument("--scheme", default="")
+    p.add_argument("--target", default="")
+    p.add_argument("--source-root", default="")
+    p.add_argument("--progress", action="store_true", help="在标准错误输出当前识别阶段")
+    p.add_argument("--cache", action="store_true", help="使用工作台私有的产品预览缓存")
+    p.add_argument("--refresh", action="store_true", help="重新查询 Xcode 并刷新预览缓存")
+    # 工作台预览始终查询 Debug 真机设置，不切换当前设备或覆盖已登记的配置。
+    p = sub.add_parser("signing-info", help="查看指定 App Target 的真机签名团队来源")
+    p.add_argument("--project", required=True)
+    p.add_argument("--scheme", required=True)
+    p.add_argument("--target", default="")
+    p.add_argument("--device", required=True)
+    p.set_defaults(platform="device")
+    for action in ("project-select", "project-rename", "project-remove"):
+        p = sub.add_parser(action)
+        p.add_argument("id")
+        if action == "project-rename":
+            p.add_argument("name")
+    sub.add_parser("background").add_argument("action", choices=["start", "stop"])
+    for action in ("configure","project-add","check-device-build"):
+        p = sub.add_parser(action)
+        p.add_argument("--project",required=action!="check-device-build")
+        p.add_argument("--scheme")
+        p.add_argument("--target",default="")
+        p.add_argument("--source-root",default="",help="可编辑范围，相对构建容器所在目录。用 . 选择整个工程，按 Target 和本地依赖识别源码")
+        p.add_argument("--inspect-target", action="store_true", help="登记所选 App 编译文件，隔离混编源码")
+        p.add_argument("--context-profile",help="本机只读路由与日志白名单 JSON")
+        if action!="check-device-build":
+            p.add_argument("--platform", choices=["sim", "device"])
+            p.add_argument("--device", required=True)
+            p.add_argument("--team", default="", help="显式指定开发团队，默认从 App Target 和同工程登记解析")
+            p.add_argument("--expected-signing", help=argparse.SUPPRESS)
+            p.add_argument("--expected-bundle", help=argparse.SUPPRESS)
+    sub.add_parser("recycle").add_argument("request")
+    p = sub.add_parser("install")
+    p.add_argument("--allow-provisioning", action="store_true",
+                   help="仅经本人授权允许 Xcode 为指定开发团队创建或更新描述文件")
+    for name in ("send", "accept", "return"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        if name != "send":
+            p.add_argument("number", type=int)
+        if name == "return":
+            p.add_argument("comment")
+    return parser.parse_args()
+
+
+def main(args):
+    if args.op in ("discover", "configure", "project-add") and not args.platform:
+        # 终端只传设备 ID 时同样支持自动识别。窗口已有所选设备的平台，无需重复枚举。
+        platforms = {row["platform"] for row in devices() if row["id"] == args.device}
+        if len(platforms) != 1:
+            raise Problem("无法从已连接的设备确定平台，请核对设备 ID 或指定 --platform")
+        args.platform = platforms.pop()
+    if args.op in ("configure", "project-add") and not args.scheme:
+        # 在获取写锁之前完成可能耗时的识别，正常同步无需等待。保存时仍重新核对精确产品。
+        from discovery import fill_selection
+        fill_selection(args)
+    if args.op == "discover":
+        from discovery import discover
+        args.cache = args.cache or args.refresh
+        print(json.dumps(discover(args), ensure_ascii=False))
+        return
+    if args.op == "signing-info":
+        from target import signing_info
+        print(json.dumps(signing_info(args), ensure_ascii=False))
+        return
+    if args.op == "projects" or args.op in projects.WRITES:
+        added = None
+        if args.op in projects.WRITES:
+            with exclusive(wait=8):
+                added = projects.update(args)
+        try:
+            print(json.dumps(projects.catalog(added),ensure_ascii=False,allow_nan=False))
+        except (Problem, OSError, ValueError, KeyError) as error:
+            if args.op in projects.WRITES:
+                raise Problem("操作已提交，但目录刷新失败。请先刷新确认，避免重复操作。") from error
+            raise
+        return
+    if args.op == "inspect":
+        print(json.dumps(inspect(args.project),ensure_ascii=False))
+        return
+    if args.op in ("devices", "snapshot"):
+        print(json.dumps(devices() if args.op == "devices" else snapshot(selection()), ensure_ascii=False))
+        return
+    if args.op == "recycle":
+        import recycle
+        request = json.loads(args.request)
+        if not isinstance(request, dict):
+            raise Problem("记录清单无效")
+        current = selection()
+        if json.loads(os.environ.get("LOOPLAB_SCOPE") or "null") != projects.scope(current):
+            raise Problem("请先核对当前工程")
+        if recycle.signal_local(storage(current), request):
+            return
+    # 真机工作台会周期性同步。允许切换和安装等低频操作跨过一次短同步，
+    # 拿锁后再核对目标和会话。按钮的发送、验收等操作不排队，避免重复执行。
+    with exclusive(wait=5 if args.op in ("sync","configure","release-session","install","recycle") else 0):
+        if args.op == "configure":
+            previous = selection()
+            # 传统配置页与 MCP 切换共用离开当前来源的判据。
+            from management import _idle
+            _idle(None, switching=True)
+            c = configure(args)
+            from management import remember
+            if previous.get("bundle"):
+                remember(previous)
+            remember(c)
+            save(CONFIG, c)
+            status("已选择 " + c["scheme"])
+        elif args.op == "check-device-build":
+            # 显式指定工程后不借用上次选择的 Scheme 或目标。无参数时只验证当前工程，
+            # 未配置的工作台不自行挑选任意一个样例，也不把设备和签名传给通用 SDK 构建。
+            source = {"project":args.project} if args.project else selection()
+            path = project_file(source)
+            scheme = args.scheme or source.get("scheme") or path.stem
+            name = args.target or (source.get("target","") if scheme == source.get("scheme") else "")
+            c=dict(project=str(path.parent),container=str(path),target=name,platform="device",
+                   scheme=scheme,device="",team="")
+            b=settings(c,unsigned=True)
+            c.update(bundle=b["PRODUCT_BUNDLE_IDENTIFIER"],target=b["TARGET_NAME"])
+            # 显式源码范围、已保存的同目标或 App 同名子目录才能用于生成编译映射。
+            requested = args.source_root or (source.get("sourceRoot") if c["target"]==source.get("target") else "")
+            registering = bool(args.inspect_target or args.context_profile)
+            if requested or (path.parent/c["target"]).is_dir() or registering:
+                pin_source(c,requested,registering=registering,build_settings=b,spec=args.context_profile)
+            print(compile_overlay(c, HOME/"unsigned"/storage(c).name, identifier(), b["FULL_PRODUCT_NAME"],unsigned=True))
+        else:
+            selected = selection()
+            expected = os.environ.get("LOOPLAB_SCOPE")
+            # 授权与当时的项目、设备和团队绑定，拒绝在窗口外切换目标后的过期操作。
+            scope=projects.scope(selected)
+            # 旧窗口仅能作用于没有扩展字段的老配置。切换到工作区后必须核对全部九项。
+            if expected and json.loads(expected)!=scope and ("container" in selected or json.loads(expected)!=scope[:5]):
+                raise Problem("已切换工程或设备，请刷新后重试")
+            queue = Queue(Target(selected))
+            if queue.mcp.get("active"):
+                from sends import recover_install
+                recover_install(queue)
+            if args.op == "release-session":
+                # 对话框打开后用户可能已在终端换绑，拒绝释放另一位所有者。
+                if queue.mcp.get("active"):
+                    raise Problem("处理中的批次须先完成或停止")
+                if not queue.mcp.get("bound") or queue.mcp["bound"] != os.environ.get("LOOPLAB_SESSION"):
+                    raise Problem("绑定已变化，请刷新工作台后再确认")
+                import background
+                if background.state(selected)["enabled"]:
+                    raise Problem("请先停止后台监听再解除绑定")
+                queue.mcp.update(bound="", autoWake=False, native=False)
+                save(queue.file, queue.data)
+            elif args.op == "recycle":
+                # 先处理用户眼前的状态，防止为了撤销而主动触发新一轮自动唤醒。
+                if not expected or json.loads(expected) != scope:
+                    raise Problem("请先核对当前工程")
+                recycle.submit_mac(queue, request)
+            elif args.op == "install":
+                queue.install([], args.allow_provisioning)
+            elif args.op == "sync":
+                queue.sync()
+            elif args.op in ("run", "retry"):
+                queue.run(args.op == "retry")
+            else:
+                queue.action(args)
+
+
+def cancel(*_):
+    raise KeyboardInterrupt()
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, cancel)
+    try:
+        main(options())
+    except KeyboardInterrupt:
+        print("操作已中止，请检查本地改动", file=sys.stderr)
+        sys.exit(130)
+    except (Problem, OSError, ValueError, KeyError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

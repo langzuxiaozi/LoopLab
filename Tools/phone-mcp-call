@@ -1,0 +1,6 @@
+#!/bin/zsh
+# 与真机工作台使用同一数据根。线程身份留给当前 Codex 宿主，不从项目配置伪造。
+set -euo pipefail
+root="${0:A:h:h}"
+export LOOPLAB_DATA="$root/.loop/phone"
+exec "$root/Tools/mcp-call" "$@"

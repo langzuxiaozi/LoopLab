@@ -1,0 +1,17 @@
+[
+  {
+    "container": "Voyage/Voyage.xcworkspace",
+    "target": "Voyage",
+    "bundle": "dev.looplab.sample.voyage",
+    "key": "VoyageBrowseV1",
+    "argument": "voyage-browse"
+  },
+  {
+    "container": "Bookshelf/Bookshelf.xcworkspace",
+    "target": "Bookshelf",
+    "bundle": "dev.looplab.sample.bookshelf",
+    "key": "ShelfRouteV1",
+    "argument": "bookshelf-route",
+    "routeRoot": "library"
+  }
+]

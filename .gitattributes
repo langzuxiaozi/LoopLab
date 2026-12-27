@@ -1,0 +1,4 @@
+# 测试夹具会逐字节核对示例文件，跨平台检出时使用固定换行。
+* text=auto eol=lf
+*.png binary
+*.mp4 binary

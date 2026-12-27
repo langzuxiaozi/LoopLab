@@ -1,0 +1,42 @@
+#!/usr/bin/python3
+"""只在已确认的真机工作台内运行。activate 为显式授权入口，listen 只接受既有专用绑定。"""
+import argparse
+import os
+from pathlib import Path
+import sys
+
+os.umask(0o077)
+os.environ["LOOPLAB_DATA"] = str(Path(__file__).resolve().parents[1]/".loop/phone")
+from common import Problem
+from native_agent import run, Stopped
+
+if __name__=="__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action",choices=["activate","listen","audit","audit-batch","retry-unclaimed"])
+    cli.add_argument("--id",help="audit 指定标注 ID，audit-batch 指定首次领取的批次 ID")
+    cli.add_argument("--binding",help="后台服务固定的工程与会话摘要，仅允许恢复监听")
+    args=cli.parse_args()
+    if args.binding is not None and args.action != "listen":
+        cli.error("后台服务只能恢复已绑定的专用线程")
+    try:
+        if args.action in ("audit", "audit-batch"):
+            import json
+            from native_agent import selected
+            from native_audit import audit, audit_batch
+            check = audit_batch if args.action == "audit-batch" else audit
+            print(json.dumps(check(selected(),args.id),ensure_ascii=False,indent=2))
+        elif args.action=="retry-unclaimed":
+            if not args.id:
+                cli.error("请提供未领取的批次 ID")
+            run(retry=args.id)
+        else:
+            run(args.action=="activate",expected_binding=args.binding)
+    except Stopped as error:
+        # 解绑、范围变化等需要人工核对。正常退出让 launchd 停止重试，避免反复唤醒。
+        if args.binding is None:
+            sys.exit(str(error))
+        print(str(error),file=sys.stderr)
+    except KeyboardInterrupt:
+        sys.exit("专用服务已停止，重新打开可继续监听。")
+    except (OSError,Problem,ValueError,KeyError) as error:
+        sys.exit(str(error))

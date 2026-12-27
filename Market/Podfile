@@ -1,0 +1,6 @@
+platform :ios, '17.0'
+project 'Market.xcodeproj'
+target 'Market' do
+  use_frameworks! :linkage => :static
+  pod 'TidePrice', :path => 'TidePrice'
+end

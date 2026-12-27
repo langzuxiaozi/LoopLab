@@ -1,0 +1,6 @@
+framework module TidePrice {
+  umbrella header "TidePrice-umbrella.h"
+
+  export *
+  module * { export * }
+}

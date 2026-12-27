@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>LoopLab · 界面标注与验收</title>
+<style>
+  /* 所有布局都使用本地系统字体。窄屏时把说明排在图片之前，方便单手切换版本。 */
+  :root { --paper:#faf9f4;--ink:#112f30;--teal:#086a60;--sage:#e0ebe4;--line:#d9e0d9;--warm:#d83e24 }
+  * { box-sizing:border-box }
+  body { margin:0;color:var(--ink);background:var(--paper);font:17px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+  header,main,footer { width:min(1180px,90vw);margin:auto }
+  header,footer,nav,.brand,.switch { display:flex;align-items:center;justify-content:space-between;gap:20px }
+  header { padding:26px 0;border-bottom:1px solid var(--line) }
+  a { color:var(--teal);text-underline-offset:.25em;text-decoration-thickness:1px }
+  nav a { text-decoration:none }
+  a:hover { text-decoration:underline }
+  .brand { gap:12px;font-size:25px;font-weight:750;letter-spacing:-.04em }
+  .logo { width:24px;height:24px;border-radius:7px;border:4px solid var(--warm);padding:4px;background:var(--warm);background-clip:content-box }
+  button { padding:9px 16px;background:transparent;color:var(--ink);border:1px solid #a5b6ac;font:inherit;font-size:15px;cursor:pointer;border-radius:30px }
+  button:hover { background:#cfe2d9 }
+  button:focus-visible,a:focus-visible,video:focus-visible { outline:3px solid var(--warm);outline-offset:4px }
+  .hero,.review { display:grid;align-items:center;grid-template-columns: .82fr 1.18fr;gap:5%;padding:76px 0 }
+  .tag { letter-spacing:.15em;text-transform:uppercase;color:var(--teal);font-size:14px;font-weight:700 }
+  h1,h2,p,figure { margin:0 }
+  h1,h2 { line-height:1.21;letter-spacing:-.035em;text-wrap:balance }
+  h1 { margin:23px 0;font-size:clamp(40px,4.2vw,64px) }
+  h2 { font-size:clamp(29px,3vw,42px);margin:15px 0 }
+  p { max-width:40em;color:#405859 }
+  .hero p { font-size:18px }
+  .links { margin-top:27px;display:flex;align-items:center;gap:20px;flex-wrap:wrap }
+  .primary { border-radius:32px;padding:12px 23px;color:white;background:var(--teal);text-decoration:none }
+  video,.mac { display:block;width:100%;border-radius:17px;border:1px solid var(--line);box-shadow:0 15px 38px #132c3010;background:white }
+  video { aspect-ratio:16/9;object-fit:contain }
+  figcaption { margin-top:13px;font-size:14px;color:#4a6660;text-align:center }
+  .review { background:var(--sage);border-radius:26px;padding:44px 6%;grid-template-columns: 1fr .92fr }
+  .switch { margin:28px 0 18px;justify-content:flex-start;gap:10px;flex-wrap:wrap }
+  .switch button[aria-pressed=true] { background:var(--ink);color:white;border-color:var(--ink) }
+  #summary { color:var(--teal);font-weight:600;min-height:3.3em }
+  /* 只将详情页的可视区域限制在标题周围。点击可打开未裁切的整张截图。 */
+  .focus { height:clamp(290px,29vw,400px);border-radius:20px;overflow:hidden;box-shadow:0 8px 22px #123b3020;display:block;background:#faf8f2 }
+  .focus img { width:100%;height:100%;object-fit:cover;object-position:50% 29%;display:block }
+  .gallery,.desk { padding:76px 0 0 }
+  .strip { display:grid;grid-template-columns:repeat(4,1fr);gap:3%;margin:35px 0 0 }
+  .strip img { display:block;width:100%;border:1px solid var(--line);border-radius:24px }
+  .desk figure { margin-top:32px }
+  footer { margin-top:60px;border-top:1px solid var(--line);padding:26px 0 44px;font-size:14px }
+  html[lang=en] h1 { font-size:clamp(38px,4vw,58px) }
+  @media (max-width:850px) {
+    .hero,.review { grid-template-columns:1fr;gap:28px;padding:40px 0 }
+    .review { padding:32px 5% }
+    .strip { grid-template-columns:1fr 1fr;gap:23px 16px }
+    .gallery,.desk { padding:48px 0 0 }
+    .focus { height:clamp(295px,70vw,460px) }
+    .switch { gap:7px }
+    .switch button { padding:8px 13px }
+    .strip img { border-radius:15px }
+    nav a { display:none }
+    header { padding:16px 0 }
+    .hero p { font-size:16px }
+    footer { flex-wrap:wrap }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span aria-hidden="true" class="logo"></span>LoopLab</div>
+  <nav>
+    <a href="#review" data-en="Compare">对比验收</a>
+    <a href="#gallery" data-en="Phone">手机标注</a>
+    <a href="#desk" data-en="Workbench">Mac 工作台</a>
+    <button type="button" id="language" lang="en">English</button>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <div class="tag">iOS &nbsp; / &nbsp; macOS &nbsp; / &nbsp; Codex</div>
+      <h1 data-en="Mark it on iPhone. Review it in place.">在手机上圈选，<br>回到原页验收。</h1>
+      <p data-en="Send notes from several screens. Codex edits the source, the Mac installs one build, and you decide which changes to keep.">跨页面标注，一次发送。Codex 修改源码，Mac 合并编译安装，每一项由你验收。</p>
+      <div class="links">
+        <a class="primary" href="#review" data-en="Compare revisions ↓">切换版本看效果 ↓</a>
+        <a href="media/looplab.mp4" data-en="Open video ↗">单独打开视频 ↗</a>
+      </div>
+    </div>
+    <figure>
+      <video controls playsinline preload="metadata" src="media/looplab.mp4" aria-label="LoopLab · 28s"></video>
+      <figcaption data-en="28 s · Silent walkthrough made with sample screenshots">28 秒 · 示例截图编排 · 中英双语无声演示</figcaption>
+    </figure>
+  </section>
+  <section class="review" id="review">
+    <div>
+      <div class="tag">01 &nbsp; / &nbsp; Review</div>
+      <h2 data-en="Two revisions to one title">同一个标题，改了两轮</h2>
+      <p data-en="The list is approved. For the detail page, change the words first, then the color. Switch versions to see what stayed the same.">列表已通过。详情页先改文案，再单独调整颜色。切换下方版本，看看标题和正文各有什么变化。</p>
+      <div class="switch" role="group" aria-label="版本 / Versions">
+        <button type="button" aria-pressed="false" data-en="Original">原图</button>
+        <button type="button" aria-pressed="false" data-en="Round 1">第一轮</button>
+        <button type="button" aria-pressed="true" data-en="Round 2">第二轮</button>
+      </div>
+      <p id="summary" aria-live="polite"></p>
+    </div>
+    <figure>
+      <a class="focus" id="full" href="images/round-two.png"><img id="detail" src="images/round-two.png" alt="漫步手记"></a>
+      <figcaption data-en="Longjing Village · Select the image to open the full screen">龙井村详情 · 点击画面查看完整截图</figcaption>
+    </figure>
+  </section>
+  <section class="gallery" id="gallery">
+    <div class="tag">02 &nbsp; / &nbsp; iPhone</div>
+    <h2 data-en="Two screens in one batch">两页标注，一起发送</h2>
+    <p data-en="Use the Voyage practice project from Tools/practice --pages to start with these titles.">运行 Tools/practice --pages，在「行旅手记」练习工程里从同样的文案开始。</p>
+    <div class="strip">
+      <figure><a href="images/annotate-list.png"><img src="images/annotate-list.png" alt="列表 / List"></a><figcaption data-en="Mark the list">框选列表标题</figcaption></figure>
+      <figure><a href="images/annotate-detail.png"><img src="images/annotate-detail.png" alt="详情 / Detail"></a><figcaption data-en="Mark the detail">框选详情标题</figcaption></figure>
+      <figure><a href="images/batch.png"><img src="images/batch.png" alt="批次 / Batch"></a><figcaption data-en="Send both notes">两条一起发送</figcaption></figure>
+      <figure><a href="images/list-after.png"><img src="images/list-after.png" alt="杭州漫步 / Updated list"></a><figcaption data-en="The updated list">列表改为「杭州漫步」</figcaption></figure>
+    </div>
+  </section>
+  <section class="desk" id="desk">
+    <div class="tag">03 &nbsp; / &nbsp; macOS</div>
+    <h2 data-en="See the conversation beside the change">在工作台核对每轮要求</h2>
+    <p data-en="The Mac workbench is rendered with sample data. The left column shows two decisions in the same batch.">工作台使用示例会话数据渲染。同一批次中，列表已完成，详情仍在等待确认。</p>
+    <figure><a href="images/workbench.png"><img class="mac" src="images/workbench.png" alt="Mac 工作台 / Mac workbench"></a></figure>
+  </section>
+</main>
+<footer><span>LoopLab &nbsp; · &nbsp; Voyage</span><a href="#" data-en="Back to top ↑">回到顶部 ↑</a></footer>
+<script>
+  // 预览只在内存里切换本地资源，不读取真实会话，不执行命令或发起网络请求。
+  const versions = [
+    ["before", "原图中的标题是「散步笔记」。", "The original title is “散步笔记”."],
+    ["round-one", "改成「漫步手记」，沿用原来的文字颜色。", "The title now reads “漫步手记” in the original color."],
+    ["round-two", "保留「漫步手记」，只把标题改为蓝色。", "The same title turns blue. The body text stays unchanged."]
+  ]
+  const language = document.querySelector("#language")
+  const buttons = [...document.querySelectorAll(".switch button")]
+  const detail = document.querySelector("#detail")
+  const translatable = [...document.querySelectorAll("[data-en]")].map(element =>
+    ({element, chinese:[...element.childNodes]}))
+  let current = 2
+  let english = false
+  function displayVersion(index) {
+    current = index
+    const version = versions[index]
+    const text = version[english ? 2 : 1]
+    buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)))
+    detail.src = "images/" + version[0] + ".png"
+    detail.alt = text
+    document.querySelector("#full").href = detail.src
+    document.querySelector("#summary").textContent = text
+  }
+  buttons.forEach((button, i) => button.addEventListener("click", () => displayVersion(i)))
+  language.addEventListener("click", () => {
+    // 恢复中文时保留原始标题中的换行。选择语言不会重置用户当前对比的轮次。
+    english = !english
+    document.documentElement.lang = english ? "en" : "zh-Hans"
+    document.title = english ? "LoopLab · Annotate and review" : "LoopLab · 界面标注与验收"
+    language.lang = english ? "zh-Hans" : "en"
+    language.textContent = english ? "简体中文" : "English"
+    for (const {element, chinese} of translatable) {
+      if (english) element.textContent = element.dataset.en
+      else element.replaceChildren(...chinese)
+    }
+    displayVersion(current)
+  })
+  displayVersion(current)
+</script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+#!/bin/zsh
+# 指定一台已启动的测试模拟器，先装普通包，再以同一个 Bundle ID 安装带标注的开发包。
+# 两次均使用独立 UI 测试工程，绝不替用户在手机上发需求或决定验收。
+set -euo pipefail
+cd "${0:A:h:h}"
+sim="${1:?请传入已启动的专用 iPhone 模拟器 UDID}"
+# 跨页用例会产生两条本地草稿。由调用者显式选择，避免日常导航回归改变收件箱。
+# 先检查选项再启动构建，防止误拼参数时已经覆盖安装应用。
+if (( $# > 2 )) || [[ -n "${2:-}" && "$2" != "--drafts" ]]; then
+    print -u2 '用法  Tools/test-voyage 模拟器UDID [--drafts]'
+    exit 2
+fi
+xcrun simctl list devices booted --json | /usr/bin/python3 -c '
+import json, sys
+if not any(d["udid"] == sys.argv[1] and d["name"] for platform, rows in json.load(sys.stdin)["devices"].items()
+           if ".iOS-" in platform for d in rows):
+    sys.exit("只能使用一台明确指定且正在运行的 iOS 模拟器")
+' "$sim"
+mkdir -p .build
+out="$(mktemp -d "$PWD/.build/voyage-test.XXXXXX")"
+export LOOPLAB_DATA="$out/data"
+print "模拟器测试日志与附件位于 $out"
+# 统一收集编译警告。系统测试运行时的辅助功能诊断保留在原日志里。
+function voyage_xcode {
+    local log="$out/$1.log"
+    shift
+    xcodebuild "$@" SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES >"$log" 2>&1 || {
+        tail -35 "$log"
+        return 1
+    }
+    if grep -i "warning:" "$log"; then return 1; fi
+    grep -E 'TEST SUCCEEDED|BUILD SUCCEEDED|Executed [0-9]+ test' "$log" | tail -2
+}
+function voyage_case {
+    # 每种安装只启动一个测试会话。使用白名单，普通包不尝试操作侧签。
+    local group="$1" test_name
+    shift
+    local -a cases
+    for test_name in "$@"; do
+        cases+=("-only-testing:VoyageSmoke/VoyageSmoke/$test_name")
+    done
+    voyage_xcode "$group" -project Tests/VoyageSmoke.xcodeproj -scheme VoyageSmoke -configuration Debug \
+        -sdk iphonesimulator -destination "id=$sim" -derivedDataPath "$out/tests" \
+        -parallel-testing-enabled NO -resultBundlePath "$out/$group.xcresult" \
+        "${cases[@]}" test
+}
+# 检查保存的设置确实属于此 App 和所选模拟器。配置、锁、缓存与真机监听器互不共享。
+Tools/loop configure --project Voyage/Voyage.xcworkspace --scheme Voyage --target Voyage \
+    --source-root Voyage --device "$sim" --platform sim
+voyage_xcode plain -workspace Voyage/Voyage.xcworkspace -scheme Voyage -configuration Debug \
+    -sdk iphonesimulator -destination "id=$sim" -derivedDataPath "$out/plain" \
+    -skipPackageUpdates -disableAutomaticPackageResolution build
+xcrun simctl install "$sim" "$out/plain/Build/Products/Debug-iphonesimulator/Voyage.app"
+guide_cases=(testGuideRestoration testGuideExplicitAddress testNonInitialAnchor)
+voyage_case ordinary testOrdinaryBuild "${guide_cases[@]}"
+Tools/loop install
+draft_cases=()
+if [[ "${2:-}" == "--drafts" ]]; then
+    draft_cases+=(testTwoPageDrafts)
+fi
+voyage_case annotated testOverlayAndNavigation testRailMovesWithoutOpeningTools \
+    testTapToSelectAndAdjust testSheetSource testTitleAboveList testDynamicPlace "${guide_cases[@]}" "${draft_cases[@]}"

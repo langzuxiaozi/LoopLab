@@ -1,0 +1,62 @@
+# LoopLab
+
+**在 iPhone 上圈出要改的界面，回到同一页验收。**
+
+[English](README_EN.md) · [28 秒演示](docs/media/looplab.mp4) · [离线交互预览](docs/demo.html) · [配置与验证](docs/guide.md)
+
+LoopLab 是一套面向 iOS 开发者的 macOS 工作台和手机标注工具。在开发版 App 里写下修改要求，已授权的 Codex 会话可以结合截图和源码位置修改代码。Mac 负责构建、安装和复拍，你可以在手机或 Mac 上逐条对比结果。
+
+[![LoopLab 工作台并排展示龙井村详情的原图和第二轮蓝色标题，右侧是两轮示例对话](docs/images/workbench.png)](docs/media/looplab.mp4)
+
+## 一次发送，分别验收
+
+以「行旅手记」的多页练习为例。想把列表里的「杭州漫游」改为「杭州漫步」，再把龙井村详情的「散步笔记」改为「漫步手记」，可以在两个页面分别保存草稿，一次发送。运行 `Tools/practice --pages` 可生成与演示起点一致的独立工程。主示例的详情标题现为「漫游札记」。
+
+| ① 框选列表标题 | ② 添加详情备注 | ③ 勾选两条发送 |
+| --- | --- | --- |
+| ![列表标注](docs/images/annotate-list.png) | ![详情标注](docs/images/annotate-detail.png) | ![跨页批次](docs/images/batch.png) |
+
+同一批次的修改合并构建。列表满意就直接接受，详情还需调整就单独退回，补充「保留文案，标题改成蓝色」。第二轮仍可对照原图和首轮结果。
+
+| 原图 | 第一轮 · 改文案 | 第二轮 · 改颜色 |
+| --- | --- | --- |
+| ![散步笔记](docs/images/before.png) | ![漫步手记](docs/images/round-one.png) | ![蓝色漫步手记](docs/images/round-two.png) |
+
+手机画面来自示例 App，工作台使用示例会话数据渲染。视频由截图和双语说明编排，未展示实时编译耗时。下载仓库后可直接用浏览器打开 `docs/demo.html` 切换各轮画面。
+
+## 先试一次本地构建
+
+准备 Apple 芯片 Mac、macOS 15.6 或更高版本、完整 Xcode 和系统 Python 3。示例面向 iOS 17 及以上。以下命令在仓库根目录运行，无需连接手机、开发签名或 Codex 账号。
+
+```zsh
+Tools/build-mac
+Tools/loop check-device-build --project Voyage/Voyage.xcworkspace \
+  --scheme Voyage --target Voyage --source-root Voyage
+open .build/LoopLab.app
+```
+
+第一条命令生成工作台，第二条输出带标注组件的未签名 Debug 包路径。这个检查包用于验证编译。要实际体验标注，请按照[配置指南](docs/guide.md)选择专用模拟器或已配对的测试手机并安装开发副本。
+
+## 工作原理与边界
+
+- **开发构建**　临时编译参数只对选中的 App Target 生效。业务工程无需添加常驻 SDK。接受修复任务后，Codex 会实际修改授权范围内的源码，建议先用独立工程副本。
+- **源码定位**　结合已有标识、SwiftSyntax 声明、控件位置和可用的列表行身份定位。证据不足时返回候选，不把重复文案当作唯一命中。
+- **会话与设备**　项目级 MCP 服务支持领取、上报进度和逐项答复。任务按工程和设备区分，同一份源码串行处理。真机专用会话可选择在当前登录期间后台监听。
+- **页面恢复**　优先使用可校验的浏览状态和应用提供的只读入口。无法确认时需手动回到页面。跨页复拍可能重新启动 App，不自动重放业务点击。
+- **数据与费用**　标注可能包含完整页面、源码位置和诊断信息。启用 Codex 后，相关内容可能发送给模型服务并消耗账号额度。仅在允许分享的测试数据上使用。
+
+## 从哪里读代码
+
+| 入口 | 内容 |
+| --- | --- |
+| [Mac](Mac/) · [Shared](Shared/) | 工程与设备选择、批次、对话和对比验收 |
+| [Overlay](Overlay/) | 手机标注、草稿、收件箱、页面恢复与复拍 |
+| [Tools](Tools/) · [Skills](Skills/) | 构建、源码映射、文件传输、MCP 和专用会话 |
+| [Demo](Demo/) · [Voyage](Voyage/) · [Bookshelf](Bookshelf/) · [Market](Market/) | 购物车、旅行指南、混编书架和多页面市集 |
+| [Tests](Tests/) | 单元测试、独立夹具、Xcode 集成检查与 UI 测试 |
+
+[运行测试与排查问题](docs/guide.md#checks) · [查看英文说明](README_EN.md)
+
+## 开源协议
+
+LoopLab 采用 [MIT 许可证](LICENSE)。

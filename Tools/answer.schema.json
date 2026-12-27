@@ -1,0 +1,16 @@
+{
+  "type": "object", "additionalProperties": false, "required": ["answers"],
+  "properties": {
+    "answers": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "result", "reply"],
+        "properties": {
+          "id": {"type": "string"},
+          "result": {"type": "string", "enum": ["fixed", "answered", "not-reproduced", "needs-info", "noted"]},
+          "reply": {"type": "string"}
+        }
+      }
+    }
+  }
+}

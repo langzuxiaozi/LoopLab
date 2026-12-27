@@ -1,0 +1,20 @@
+{
+  "name": "TidePrice",
+  "version": "1.0.0",
+  "summary": "Offline currency formatter.",
+  "homepage": "https://example.org/TidePrice",
+  "authors": "Market",
+  "license": {
+    "type": "MIT",
+    "text": "Local example for study."
+  },
+  "source": {
+    "git": "https://example.org/TidePrice.git",
+    "tag": "1.0.0"
+  },
+  "source_files": "Sources/*.{h,m}",
+  "platforms": {
+    "ios": "17.0"
+  },
+  "frameworks": "AppIntents"
+}

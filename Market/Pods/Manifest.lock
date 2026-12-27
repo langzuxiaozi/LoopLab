@@ -1,0 +1,16 @@
+PODS:
+  - TidePrice (1.0.0)
+
+DEPENDENCIES:
+  - TidePrice (from `TidePrice`)
+
+EXTERNAL SOURCES:
+  TidePrice:
+    :path: TidePrice
+
+SPEC CHECKSUMS:
+  TidePrice: 8dac7fccd687f4fb3dbf787f8c3e008a7b4aab83
+
+PODFILE CHECKSUM: 278da8cdc5501c7a9b2278e2c564a8b2c502e89d
+
+COCOAPODS: 1.17.0

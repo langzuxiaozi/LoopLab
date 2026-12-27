@@ -1,0 +1,6 @@
+framework module WeatherNote {
+  umbrella header "WeatherNote-umbrella.h"
+
+  export *
+  module * { export * }
+}

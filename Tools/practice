@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""从随仓库提供的样本创建独立练习项目，绝不覆盖已有源码或设备数据。"""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import tempfile
+
+from common import ROOT
+
+
+def create_sample():
+    # 独立目录让同一台模拟器的多次演练拥有不同的队列、安装回执和历史记录。
+    parent = ROOT / ".build"
+    parent.mkdir(exist_ok=True)
+    project = Path(tempfile.mkdtemp(prefix="CartPractice-", dir=parent))
+    demo = ROOT / "Demo"
+    # 仅复制构建必需的源码、项目和共享 Scheme，排除 Xcode 用户数据及 UI 测试宿主。
+    for relative in ["Cart.xcodeproj/project.pbxproj",
+                     "Cart.xcodeproj/xcshareddata/xcschemes/Cart.xcscheme",
+                     "Cart/FruitArtwork.swift"]:
+        destination = project / relative
+        destination.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(demo / relative, destination)
+    shutil.copyfile(ROOT / "Tests/Fixtures/Cart/CartApp.swift", project / "Cart/CartApp.swift")
+    return project
+
+
+def voyage_sample(phase):
+    """按构建前的文件清单重建独立样本。只复制已验证的输入，绝不覆盖手机验收版本。"""
+    # 样本名只从下方固定选项取得。使用清单排除用户数据、构建缓存和临时文件。
+    archive = ROOT / "Tests/Fixtures" / phase
+    parent = ROOT / ".build"
+    parent.mkdir(exist_ok=True)
+    sample = Path(tempfile.mkdtemp(prefix="VoyagePractice-", dir=parent))
+    for line in (archive / "before.sha256").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        relative = Path(name).relative_to("Voyage")
+        if ".." in relative.parts:
+            raise ValueError("样例文件路径越界")
+        source = (archive / "JournalView.swift" if relative == Path("Voyage/JournalView.swift")
+                  else ROOT / "Voyage" / relative)
+        raw = source.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise ValueError(f"{name} 已变化，无法还原原始演练版本")
+        output = sample / relative
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(raw)
+    return sample
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    sample = parser.add_mutually_exclusive_group()
+    sample.add_argument("--voyage", dest="phase", action="store_const", const="Itinerary", help="创建行程页练习")
+    sample.add_argument("--guide", dest="phase", action="store_const", const="Guide", help="创建旅行指南练习")
+    sample.add_argument("--pages", dest="phase", action="store_const", const="Pages", help="还原多页标注前的列表和龙井村详情")
+    sample.add_argument("--devices", dest="phase", action="store_const", const="Devices", help="创建多设备练习")
+    args = parser.parse_args()
+    print(voyage_sample(args.phase) if args.phase else create_sample())

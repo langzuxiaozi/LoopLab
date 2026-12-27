@@ -1,0 +1,4 @@
+{
+  "browse": {"key":"MarketRoute", "argument":"market-page", "routeRoot":"shop"},
+  "events": {"store":["home_open","list_open","product_open","cart_open"]}
+}

@@ -1,0 +1,29 @@
+#!/bin/zsh
+# 将桌面程序保留在仓库内，Finder 启动时据此找到同一版本的 Tools 和 Overlay。
+set -euo pipefail
+cd "${0:A:h:h}"
+app="$PWD/.build/LoopLab.app"
+mkdir -p "$app/Contents/MacOS"
+# 交互验收的二次确认窗口由用户操作，MCP 不提供布尔参数绕过它。
+xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos15.6 \
+  -warnings-as-errors -O Tools/Confirm.swift -o "$PWD/.build/LoopLabConfirm"
+xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos15.6 \
+  -warnings-as-errors -O Mac/*.swift Shared/*.swift -o "$app/Contents/MacOS/LoopLab"
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>LoopLab</string>
+    <key>CFBundleIdentifier</key><string>dev.looplab.workbench</string>
+    <key>CFBundleDisplayName</key><string>LoopLab</string>
+    <key>CFBundleName</key><string>LoopLab</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1</string>
+    <key>LSMinimumSystemVersion</key><string>15.6</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+print "$app"

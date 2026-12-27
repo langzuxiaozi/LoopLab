@@ -1,0 +1,16 @@
+PODS:
+  - WeatherNote (1.0.0)
+
+DEPENDENCIES:
+  - WeatherNote (from `WeatherNote`)
+
+EXTERNAL SOURCES:
+  WeatherNote:
+    :path: WeatherNote
+
+SPEC CHECKSUMS:
+  WeatherNote: d4a011a978b748c763ea61516d8e4c47131200b7
+
+PODFILE CHECKSUM: 733b037cd707482c803ef3d43c4a492ada90ae2e
+
+COCOAPODS: 1.17.0

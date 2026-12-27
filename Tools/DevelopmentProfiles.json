@@ -1,0 +1,11 @@
+[
+  {
+    "container": "Bookshelf/Bookshelf.xcworkspace",
+    "sourceRoot": "Bookshelf/Bookshelf",
+    "target": "Bookshelf",
+    "scheme": "Bookshelf",
+    "bundle": "dev.looplab.sample.bookshelf",
+    "mixed": true,
+    "diagnostics": true
+  }
+]

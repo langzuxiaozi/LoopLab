@@ -1,0 +1,35 @@
+# 工作台队列、设备记录、临时编译视图及本机生成的连接配置
+.loop/
+.build/
+.codex/
+.agents/
+.env
+.env.*
+!.env.example
+
+# Xcode 与 macOS 的用户状态。保留示例工作区的共享 Scheme、Podfile.lock 和本地 Pods。
+.DS_Store
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.xcarchive/
+*.xcresult/
+*.app/
+*.dSYM/
+*.ipa
+.swiftpm/
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.cer
+*.key
+*.pem
+
+# 本地测试副产物
+*.log
+*.py[cod]
+__pycache__/
+.venv/
+.pytest_cache/
+*.zip

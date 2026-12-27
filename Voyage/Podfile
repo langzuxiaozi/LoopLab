@@ -1,0 +1,8 @@
+# 开发依赖来自同级源码目录。离线环境可选择已有的本地 Specs 镜像。
+source ENV['COCOAPODS_OFFLINE_MIRROR'] if ENV['COCOAPODS_OFFLINE_MIRROR']
+platform :ios, '17.0'
+project 'Voyage.xcodeproj'
+target 'Voyage' do
+  use_frameworks! :linkage => :static
+  pod 'WeatherNote', :path => 'WeatherNote'
+end

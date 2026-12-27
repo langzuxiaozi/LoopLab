@@ -1,0 +1,53 @@
+#!/bin/zsh
+# 两个普通包使用独立的测试标识符，只操作显式指定且已开机的模拟器。
+# 一次保留原故障，另一次使用真机修复后的业务源码。均不传组件的链接参数。
+set -euo pipefail
+cd "${0:A:h:h}"
+sim="${1:?请传入已启动的测试模拟器 UDID}"
+bundle="dev.looplab.sample.cart.plain"
+xcrun simctl list devices booted --json | /usr/bin/python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+if not any(d["udid"] == sys.argv[1] for key, rows in devices.items()
+           if ".iOS-" in key for d in rows):
+    sys.exit("指定的 iOS 模拟器未启动")
+' "$sim"
+if xcrun simctl get_app_container "$sim" "$bundle" >/dev/null 2>&1; then
+    print -u2 "该模拟器已有同名普通测试样本，为保留旧数据已停止"
+    exit 1
+fi
+
+original="$(Tools/practice)"
+log="$original/test-results"
+mkdir -p "$log"
+print "测试记录保存在 $log"
+installed=0
+function clean_test_sample() {
+    # 仅清理本次脚本自己装入的临时样本，不触碰用户的验收副本及标注数据。
+    if (( installed )); then
+        xcrun simctl uninstall "$sim" "$bundle"
+    fi
+}
+trap clean_test_sample EXIT
+
+function verify_sample() {
+    local project="$1" test_name="$2" derived="$log/$2"
+    xcodebuild -project "$project/Cart.xcodeproj" -scheme Cart -configuration Debug \
+      -destination "id=$sim" -sdk iphonesimulator -derivedDataPath "$derived" \
+      PRODUCT_BUNDLE_IDENTIFIER="$bundle" SWIFT_TREAT_WARNINGS_AS_ERRORS=YES build \
+      > "$log/$test_name-build.log" 2>&1
+    local app="$derived/Build/Products/Debug-iphonesimulator/Cart.app"
+    [[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")" == "$bundle" ]]
+    xcrun simctl install "$sim" "$app"
+    installed=1
+    TEST_RUNNER_CART_PLAIN=YES xcodebuild -project Demo/UITests/CartSmoke.xcodeproj \
+      -scheme CartSmoke -configuration Debug -sdk iphonesimulator -destination "id=$sim" \
+      -derivedDataPath "$log/Smoke" -parallel-testing-enabled NO \
+      "-only-testing:CartSmoke/CartSmoke/$test_name" test > "$log/$test_name.log" 2>&1
+    grep -E "购物车结算区域|passed \\(|TEST SUCCEEDED" "$log/$test_name.log"
+    if grep -i 'warning:' "$log/$test_name-build.log" "$log/$test_name.log"; then
+        exit 1
+    fi
+}
+verify_sample "$original" testPlainCart
+verify_sample "$PWD/Demo" testPlainFixed

@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""单次 MCP 客户端，供未热加载工具的现有会话使用。只连接本项目自己的 stdio 子进程。"""
+import argparse
+import base64
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from mcp_stdio import encode, parse, VERSIONS, SERVER, REQUEST_LIMIT
+
+
+def send(process, method, params, ident=None):
+    message = {"jsonrpc": "2.0", "method": method, "params": params}
+    if ident is not None:
+        message["id"] = ident
+    raw = encode(message).encode() + b"\n"
+    if len(raw) > REQUEST_LIMIT:
+        raise ValueError("请求超过 1 MiB")
+    process.stdin.write(raw)
+    process.stdin.flush()
+    if ident is None:
+        return
+    # 只有发往本地配套进程的请求。忽略通知，拒绝串单、无效响应和异常关闭。
+    while True:
+        line = process.stdout.readline()
+        if not line:
+            raise ValueError("服务意外退出，请先查询任务状态")
+        reply = parse(line)
+        if type(reply) is not dict or reply.get("jsonrpc") != "2.0":
+            raise ValueError("不是有效的 MCP 响应")
+        if "id" not in reply and "method" in reply:
+            continue
+        if reply.get("id") != ident:
+            raise ValueError("响应 ID 不匹配")
+        if "error" in reply:
+            raise ValueError(encode(reply["error"]))
+        return reply["result"]
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("tool")
+    cli.add_argument("args", nargs="?", default="{}", help="JSON 参数，也可以用 - 从标准输入读取")
+    cli.add_argument("--images", type=Path, help="将返回的图片写入指定空目录")
+    options = cli.parse_args()
+    raw = sys.stdin.buffer.read(REQUEST_LIMIT + 1) if options.args == "-" else options.args.encode()
+    if len(raw) > REQUEST_LIMIT:
+        raise ValueError("参数过长")
+    args = parse(raw)
+    if type(args) is not dict:
+        raise ValueError("工具参数必须是 JSON 对象")
+    dest = options.images
+    if dest is not None:
+        dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if dest.is_symlink() or any(dest.iterdir()):
+            raise ValueError("图片目录必须为空且不能是符号链接")
+    params = {"name": options.tool, "arguments": args}
+    if os.environ.get("CODEX_THREAD_ID"):
+        params["_meta"] = {"threadId": os.environ["CODEX_THREAD_ID"]}
+    server = Path(__file__).resolve().with_name("loop-mcp")
+    # 复用本客户端解析出的真实 Python，避免 macOS 再通过 /usr/bin/python3
+    # 的开发者工具转发器查询 Xcode 和写入额外的 xcrun 缓存。
+    with subprocess.Popen([sys.executable, str(server)], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        hello = send(process, "initialize", {"protocolVersion": VERSIONS[-1],
+            "capabilities": {}, "clientInfo": dict(SERVER, name="looplab-session")}, 1)
+        if hello["protocolVersion"] not in VERSIONS:
+            raise ValueError("服务端协议版本不兼容")
+        send(process, "notifications/initialized", {})
+        result = send(process, "tools/call", params, 2)
+    images = [part for part in result["content"] if part["type"] == "image"]
+    if dest is not None:
+        for number, part in enumerate(images, 1):
+            if part["mimeType"] != "image/png":
+                raise ValueError("附件不是 PNG")
+            # 不使用服务器传来的文件名，独占创建避免覆盖既有文件。
+            with (dest / f"{number:02}.png").open("xb") as f:
+                f.write(base64.b64decode(part["data"], validate=True))
+    print(encode(dict(result["structuredContent"], images=len(images))))
+    return 1 if result["isError"] else 0
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError, RecursionError, OverflowError) as error:
+        print(encode({"state": "error", "code": "clientError", "line": str(error)}), file=sys.stderr)
+        sys.exit(2)
