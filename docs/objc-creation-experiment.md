@@ -1,5 +1,7 @@
 # Objective-C 无业务 ID 创建定位（实验）
 
+[八章源码教程](learn/README.md) · [第 5 章　UIKit 创建定位原理](learn/05-uikit.md) · [第 6 章　索引与复拍证明](learn/06-identity.md)
+
 另见 [Swift/UIKit 无业务 ID 创建定位](swift-uikit-creation.md)。两种语言可独立开启。
 
 本文档与代码是实验分支，不是正式版本。默认关闭 AST 注入，不改变日常构建的参数清单；启用后只处理显式列出的宿主 App .m 文件。
@@ -52,7 +54,7 @@ done
 传入真实参数后运行现有构建入口 `Tools/loop check-device-build`，先验证 Bookshelf/Market，再使用独立开发副本测试真机。必须验证：
 1. 未赋 AX ID 的 UILabel 可圈选并获得创建位置；业务 AX ID、文案和布局不变。
 2. 原始源码摘要一致，增量构建加入/删除注释后旧 site 不被当成精确位置，当前安装索引正确更新。
-3. 同一声明重复渲染时返回多实例歧义；人工核对前不得自动复拍验收。
+3. 同一声明对应多个可见实例时返回歧义，手动确认也不能绕过重复实例检查。唯一创建锚点跨安装复拍仍需手动确认。
 4. 保留 PCH、dependency scanning、Build Settings、ARC/MRC 和其他 Target 的配置；真机安装前核对链接符号及签名。
 
 ## 后续

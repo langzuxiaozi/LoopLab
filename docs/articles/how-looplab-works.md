@@ -6,6 +6,8 @@
 
 之前看过 [QUARE](https://getquare.com/) 的产品演示，我照着自己平时用 Codex 写 iOS 代码的习惯，做了个叫 [LoopLab](https://github.com/langzuxiaozi/LoopLab) 的工具。这篇记录对应 [v0.1.0](https://github.com/langzuxiaozi/LoopLab/releases/tag/v0.1.0)，用到的示例工程和测试都在仓库里。
 
+> 想跟着源码动手，可以从[八章技术教程](../learn/README.md)开始。本文保留 v0.1.0 的开发过程。[第 5 章](../learn/05-uikit.md)和[第 6 章](../learn/06-identity.md)另讲实验分支上 Swift 与 Objective-C 的 UIKit 创建定位和跨版本校验。
+
 **章节导航**
 
 1. [给指定的 App Target 加上标注工具](#先把标注工具装进开发包)

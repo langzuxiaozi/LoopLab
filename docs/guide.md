@@ -1,6 +1,6 @@
 # LoopLab 使用指南
 
-[中文首页](../README.md) · [English guide](#english) · [Tests](#checks)
+[中文首页](../README.md) · [八章源码教程](learn/README.md) · [English guide](#english) · [Tests](#checks)
 
 ## 第一次使用
 

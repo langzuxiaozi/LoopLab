@@ -1,5 +1,7 @@
 # Swift/UIKit 无业务 ID 创建定位（实验）
 
+[八章源码教程](learn/README.md) · [第 5 章　UIKit 创建定位原理](learn/05-uikit.md) · [第 6 章　索引与复拍证明](learn/06-identity.md)
+
 在已登记编译范围的宿主 App 中，LoopLab 可以将圈选的 UIKit 控件关联到 Swift 变量声明。此功能默认关闭，独立于 [Objective-C 创建定位](objc-creation-experiment.md)，单独开启时无需 Python clang 包。
 
 ## 在 Mac 上启用
@@ -44,7 +46,7 @@ final class Home: UIViewController {
 }
 ```
 
-- 支持 UIView、UILabel、UIButton、UIImageView、UIStackView 等 16 个常用类型，完整列表见 [UIKitSites.views](../Tools/Sites.swift)。SwiftSyntax 排除同文件的同名工厂及类型遮蔽。运行时检查构造名是否为 UIView 元类型、实例是否为 UIView。后续绑定不能覆盖同一实例的首个创建锚点。
+- 支持 UIView、UILabel、UIButton、UIImageView、UIStackView 等 15 个常用类型，完整列表见 [UIKitSites.views](../Tools/Sites.swift#L178-L182)。SwiftSyntax 排除同文件的同名工厂及类型遮蔽。运行时检查构造名是否为 UIView 元类型、实例是否为 UIView。后续绑定不能覆盖同一实例的首个创建锚点。
 - 当前限制为 ASCII 变量名，跳过同一声明路径的同名变量、多变量声明、带属性包装器的声明、普通闭包内部、条件编译块、工厂、隐式 .init 和自定义子类构造。不处理 Storyboard、XIB 或属性 setter 溯源。
 - 对上述立即执行的 lazy 闭包，只处理直接声明并在末尾显式返回的同一个 let 常量。圈选定位到内部 label 的构造行，结构键含外层属性名。带捕获列表、返回其他对象或闭包内的可变变量会被跳过。
 - 只在完整导入 UIKit 的文件启用。局部导入、私有辅助函数重名及 @inlinable 等不允许引用私有函数的上下文保留原代码。SwiftSyntax 没有完整的跨模块类型解析，遇到跨文件复杂重载仍需以 Xcode 编译为准。

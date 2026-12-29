@@ -2,11 +2,23 @@
 
 **Mark a change on your iPhone and review it on the same screen.**
 
-[简体中文](README.md) · [28-second walkthrough](docs/media/looplab.mp4) · [Offline preview](docs/demo.html) · [Setup and checks](docs/guide.md#english) · [Developer notes (Chinese)](docs/articles/how-looplab-works.md)
+[简体中文](README.md) · [Source walkthroughs (Chinese)](docs/learn/README.md) · [28-second walkthrough](docs/media/looplab.mp4) · [Offline preview](docs/demo.html) · [Setup and checks](docs/guide.md#english) · [Developer notes (Chinese)](docs/articles/how-looplab-works.md)
 
-LoopLab pairs a macOS workbench with an annotation tool inside an iOS development build. Describe a change on the phone. Once you authorize a Codex session, it can use the screenshot and source locations to edit the project. Your Mac builds and installs the update, then captures the result for review on either device.
+LoopLab is a teaching project that pairs a macOS workbench with an annotation tool inside an iOS development build. Describe a change on the phone. Once you authorize a Codex session, it can use the screenshot and source locations to edit the project. Your Mac builds and installs the update, then captures the result for review on either device.
 
 [![The Mac workbench compares the original title with its second revision and shows the sample conversation](docs/images/workbench.png)](docs/media/looplab.mp4)
+
+## Learn from the source
+
+The [eight chapters and capstone exercise](docs/learn/README.md) are in Chinese. Follow a SwiftUI heading in Voyage and a UIKit price label in Market from the screen back to the code. Each chapter pairs a diagram with source links and an experiment.
+
+| Topic | Chapters |
+| --- | --- |
+| Build a development app | [01 Linking and startup](docs/learn/01-injection.md) · [02 Syntax analysis](docs/learn/02-syntax.md) · [03 VFS and incremental builds](docs/learn/03-vfs.md) |
+| Trace a view to its source | [04 SwiftUI](docs/learn/04-swiftui.md) · [05 UIKit in Swift and Objective-C](docs/learn/05-uikit.md) · [06 Mapping across builds](docs/learn/06-identity.md) |
+| Edit and review | [07 MCP and per-item revisions](docs/learn/07-workflow.md) · [08 Device sync and recapture](docs/learn/08-device.md) |
+
+Try chapter 6 on macOS or Linux with Python. Add one comment and observe why an old index can no longer confirm a source line. For a full device exercise, follow the [setup guide](docs/guide.md#english).
 
 ## Send together, review separately
 
@@ -45,6 +57,7 @@ The first command builds the workbench. The second prints the path of an unsigne
 
 - **Development builds.** Temporary compiler and linker options target the selected app. No permanent SDK integration is required. A Codex fix can change the authorized source files. Start with a disposable copy.
 - **Source mapping.** LoopLab combines available identifiers, SwiftSyntax declarations, view geometry and stable row identities. Ambiguous matches remain candidates.
+- **Experimental UIKit creation mapping.** [Swift](docs/swift-uikit-creation.md) and [Objective-C](docs/objc-creation-experiment.md) are independently opt-in. Both preserve existing identifiers. Follow the variable from its creation to find property assignments. Recapture across installs requires manual confirmation.
 - **Sessions and devices.** A project MCP server handles claims, progress and per-item replies. Queues distinguish projects and devices. Writers sharing a source tree run serially. A paired phone can use an optional listener for the current macOS login.
 - **Returning to a screen.** LoopLab checks navigation state and approved read-only routes. You may need to navigate back manually. Capturing multiple pages can relaunch the app. LoopLab does not replay business actions.
 - **Data and usage.** A note can contain a full-screen capture, source locations and diagnostic context. Enabling Codex can send relevant data to a model service and use account credits. Only use test data you can share.
