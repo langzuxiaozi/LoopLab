@@ -2,6 +2,7 @@
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
@@ -38,7 +39,7 @@ def resume_argument(config, browse):
     return entry["argument"] + "=" + browse
 
 
-def parse(root, texts):
+def parse(root, texts, *, uikit=False):
     # SwiftSyntax 与正在使用的 Xcode 同源。按工具链路径、版本和辅助程序内容缓存，
     # 不在仓库里分发预编译二进制，也不要求业务应用引入语法解析依赖。
     compiler = Path(command(["xcrun","--find","swiftc"]))
@@ -54,7 +55,8 @@ def parse(root, texts):
                  "-warnings-as-errors",source,"-o",parser],timeout=120)
     if parser.is_symlink():
         raise Problem("解析工具不能通过符号链接加载")
-    return json.loads(command([parser],stdin=json.dumps(texts,ensure_ascii=False).encode(),timeout=90))
+    args = [parser, "--uikit"] if uikit else [parser]
+    return json.loads(command(args,stdin=json.dumps(texts,ensure_ascii=False).encode(),timeout=90))
 
 
 def _structure(record):
@@ -87,13 +89,24 @@ def transform(path, raw, sites, helper):
                if "constructor" not in r and len(r["parts"]) == 2}
     for record in sorted(sites, key=lambda r:r["start"]):
         start, end, arg = (record[k] for k in ("start","end","argument"))
-        word = record.get("constructor", "accessibilityIdentifier")
+        creation = "creationType" in record
+        word = record["owner"][-1] if creation else record.get("constructor", "accessibilityIdentifier")
         if not 0 <= start < end < arg <= len(raw) or raw[start:end] != word.encode():
             raise Problem("Swift 语法位置已失效，拒绝生成不可信的源码标记")
         token = stamps[start]
         stamp = token + str(record["line"])
         entry = dict(file=str(path),line=record["line"],column=record["column"],sha256=digest)
-        if "constructor" in record:
+        if creation:
+            finish = record["creationEnd"]
+            if not arg < finish <= len(raw) or raw[finish-1:finish] != b")":
+                raise Problem("Swift UIKit 创建位置已失效")
+            material = json.dumps([str(path), record["owner"], record["creationType"]]).encode()
+            key = "llswift." + hashlib.sha256(material).hexdigest()[:20].translate(
+                str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+            entry.update(language="swift", swiftAnchor="creation", token=word, parts=[key])
+            edits.append((arg, arg, b"__llUIKitCreation("))
+            edits.append((finish, finish, f', "{token}", "{key}")'.encode()))
+        elif "constructor" in record:
             structure = _structure(record)
             ordinal[structure] += 1
             key = _view_key(path, structure, ordinal[structure], counts[structure])
@@ -121,18 +134,24 @@ def transform(path, raw, sites, helper):
             raise Problem("Swift 定位标记发生重叠，已停止开发构建")
         parts.extend([raw[offset:start], data])
         offset = end
-    parts.extend([raw[offset:], b"\n", helper])
+    parts.extend([raw[offset:], b"\n"])
+    if any("creationType" not in r for r in sites):
+        parts.append(helper)
+    if any("creationType" in r for r in sites):
+        parts.extend([b"\n", (ROOT / "Tools/UIKitMarker.swift").read_bytes()])
     return b"".join(parts), index
 
 
 def _parsed_views(folder, root, files=None):
     """限制一次送入 SwiftSyntax 的源码量。只解析 Swift，按路径排序使分批不影响映射摘要。"""
     batch, size = [], 0
+    uikit = files is not None and os.environ.get("LOOPLAB_SWIFT_UIKIT_CREATION") == "1"
     if files is None:
         files = agent.sources(folder)
 
     def parsed():
-        sites = parse(root, [text for _, text in batch])
+        texts = [text for _, text in batch]
+        sites = parse(root, texts, uikit=True) if uikit else parse(root, texts)
         if len(sites) != len(batch):
             raise Problem("Swift 解析结果不完整，拒绝错配定位")
         return zip(batch, sites)
@@ -141,7 +160,7 @@ def _parsed_views(folder, root, files=None):
         if path.suffix != ".swift":
             continue
         text = files[path]
-        if "SwiftUI" not in text:
+        if "SwiftUI" not in text and not (uikit and "UIKit" in text):
             continue
         count = len(text.encode())
         if batch and (len(batch) >= 64 or size + count > 2 * 1024 * 1024):

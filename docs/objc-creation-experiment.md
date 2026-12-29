@@ -1,5 +1,7 @@
 # Objective-C 无业务 ID 创建定位（实验）
 
+另见 [Swift/UIKit 无业务 ID 创建定位](swift-uikit-creation.md)。两种语言可独立开启。
+
 本文档与代码是实验分支，不是正式版本。默认关闭 AST 注入，不改变日常构建的参数清单；启用后只处理显式列出的宿主 App .m 文件。
 
 ## 已实现

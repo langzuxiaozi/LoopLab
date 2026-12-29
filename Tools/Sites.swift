@@ -18,6 +18,8 @@ private struct Site: Encodable {
     var owner: [String]?
     /// 仅用于标注有稳定身份的循环行。记录外层显式标识的源码偏移，绝不发送 Swift 表达式给设备。
     var row: Int?
+    var creationType: String?
+    var creationEnd: Int?
 }
 
 /// 只承诺可以用原始字节直接核对的字面量和单个属性插值。转义、多行、无稳定前缀、
@@ -167,15 +169,89 @@ private final class Sites: SyntaxVisitor {
     }
 }
 
+/// 只处理独立的 UIKit 构造声明。SwiftSyntax 不解析类型，实际类型由运行时再检查。
+private final class UIKitSites: SyntaxVisitor {
+    private let lines: SourceLocationConverter
+    private var counts: [[String]: Int] = [:]
+    private var candidates: [Site] = []
+    private static let views: Set<String> = [
+        "UIView", "UILabel", "UIButton", "UIImageView", "UIStackView", "UIScrollView",
+        "UITableView", "UICollectionView", "UISwitch", "UISlider", "UIStepper",
+        "UIProgressView", "UIActivityIndicatorView", "UISegmentedControl", "UIPageControl"
+    ]
+
+    init(_ file: SourceFileSyntax) {
+        lines = SourceLocationConverter(fileName: "", tree: file)
+        super.init(viewMode: .sourceAccurate)
+    }
+
+    var found: [Site] {
+        candidates.filter { site in
+            guard let owner = site.owner else { return false }
+            return counts[owner] == 1
+        }
+    }
+
+    override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        // 不跨越闭包、宏、条件编译和计算属性推断身份。重载或多分支同名时放弃定位。
+        var path: [String] = []
+        var parent = node.parent
+        while let current = parent {
+            if current.is(ClosureExprSyntax.self) || current.is(AccessorBlockSyntax.self)
+                || current.is(IfConfigDeclSyntax.self) || current.is(MacroExpansionExprSyntax.self) {
+                return .skipChildren
+            }
+            if let type = current.as(ClassDeclSyntax.self) { path.append("class:" + type.name.text) }
+            if let type = current.as(StructDeclSyntax.self) { path.append("struct:" + type.name.text) }
+            if let type = current.as(EnumDeclSyntax.self) { path.append("enum:" + type.name.text) }
+            if let ext = current.as(ExtensionDeclSyntax.self) { path.append("ext:" + ext.extendedType.trimmedDescription) }
+            if let method = current.as(FunctionDeclSyntax.self) { path.append("func:" + method.name.text) }
+            if current.is(InitializerDeclSyntax.self) { path.append("init") }
+            parent = current.parent
+        }
+        guard !path.isEmpty else { return .visitChildren }
+        for binding in node.bindings {
+            if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                counts[path + [name], default: 0] += 1
+            }
+        }
+        guard node.attributes.isEmpty, node.bindings.count == 1, let binding = node.bindings.first,
+              binding.accessorBlock == nil,
+              let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
+              name.text.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil,
+              let call = binding.initializer?.value.as(FunctionCallExprSyntax.self),
+              call.trailingClosure == nil, call.rightParen != nil else { return .visitChildren }
+        let callee = call.calledExpression.trimmedDescription
+        let type = callee.hasPrefix("UIKit.") ? String(callee.dropFirst(6)) : callee
+        guard Self.views.contains(type) else { return .visitChildren }
+        let position = name.positionAfterSkippingLeadingTrivia
+        let location = lines.location(for: position)
+        candidates.append(Site(start: position.utf8Offset, end: name.endPositionBeforeTrailingTrivia.utf8Offset,
+                               argument: call.positionAfterSkippingLeadingTrivia.utf8Offset,
+                               line: location.line, column: location.column, parts: [],
+                               owner: path + [name.text], creationType: type,
+                               creationEnd: call.endPositionBeforeTrailingTrivia.utf8Offset))
+        return .visitChildren
+    }
+}
+
 /// 同一批次只启动一个解析进程。单文件完成后释放树，不在轨迹中保存完整业务文本。
 private func collect(_ text: String) -> [Site] {
     let file = Parser.parse(source: text)
-    guard !file.hasError, file.statements.contains(where: {
-        $0.item.as(ImportDeclSyntax.self)?.path.first?.name.text == "SwiftUI"
-    }) else { return [] }
-    let index = Sites(file)
-    index.walk(file)
-    return index.found
+    guard !file.hasError else { return [] }
+    let imports = file.statements.compactMap { $0.item.as(ImportDeclSyntax.self)?.path.first?.name.text }
+    var result: [Site] = []
+    if imports.contains("SwiftUI") {
+        let index = Sites(file)
+        index.walk(file)
+        result += index.found
+    }
+    if CommandLine.arguments.contains("--uikit"), imports.contains("UIKit") {
+        let index = UIKitSites(file)
+        index.walk(file)
+        result += index.found
+    }
+    return result
 }
 
 do {

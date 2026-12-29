@@ -49,6 +49,19 @@ public func loopLabBindCreation(_ ptr: UnsafeRawPointer?, _ text: UnsafePointer<
     }
 }
 
+// Swift 宿主和标注模块分别编译，双方声明均使用 Swift ABI。
+@_silgen_name("LoopLabSwiftCreation")
+public func loopLabSwiftCreation(_ object: AnyObject, _ site: String, _ key: String) {
+    guard #available(iOS 17.0, *), Thread.isMainThread else { return }
+    MainActor.assumeIsolated {
+        guard let view = object as? UIView,
+              site.range(of: #"\A[0-9a-f]{16}\z"#, options: .regularExpression) != nil,
+              key.range(of: #"\Allswift\.[a-p]{20}\z"#, options: .regularExpression) != nil else { return }
+        objc_setAssociatedObject(view, &creationKey, LLBinding(site, key),
+                                 .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
+
 /// 业务 ID 优先。不把内部结构键写入 UIView，避免改变 UI 自动化和无障碍行为。
 @MainActor
 func loopLabCreation(_ view: UIView) -> (site: String, identifier: String)? {

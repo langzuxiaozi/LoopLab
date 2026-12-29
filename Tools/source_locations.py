@@ -23,6 +23,10 @@ def installation_index(root, installation):
         return {}
 
 
+def is_creation(entry):
+    return entry.get("objcAnchor") == "creation" or entry.get("swiftAnchor") == "creation"
+
+
 def verified_site(index, site, identifier):
     """同一安装可以包含成百上千个 site。只有与本元素标识相符的那一个才能作为证据。
     旧安装没有显式版本，保留旧票据读取能力。未知版本、畸形模板都不能套用旧规则。
@@ -32,7 +36,7 @@ def verified_site(index, site, identifier):
     if "version" not in index:
         entry = index.get(site)
         # 旧格式只记录显式标识，不能把缺少版本和结构键的缓存当成新构造词证据。
-        return entry if isinstance(entry, dict) and "constructor" not in entry and "objcAnchor" not in entry else None
+        return entry if isinstance(entry, dict) and "constructor" not in entry and "objcAnchor" not in entry and "swiftAnchor" not in entry else None
     entries = index.get("sites")
     if type(index["version"]) is not int or index["version"] != 2 or not isinstance(entries, dict):
         return None
@@ -41,10 +45,13 @@ def verified_site(index, site, identifier):
     if (not isinstance(identifier, str) or not isinstance(parts, list) or len(parts) not in (1, 2)
             or not all(isinstance(p, str) for p in parts) or not parts[0]):
         return None
-    if "objcAnchor" in entry:
-        if (entry.get("objcAnchor") != "creation" or entry.get("language") != "objc"
+    if "objcAnchor" in entry or "swiftAnchor" in entry:
+        swift = "swiftAnchor" in entry
+        prefix = "llswift" if swift else "llobjc"
+        if (("objcAnchor" in entry and swift) or not is_creation(entry)
+                or entry.get("language") != ("swift" if swift else "objc")
                 or "constructor" in entry or "row" in entry
-                or len(parts) != 1 or not re.fullmatch(r"llobjc\.[a-p]{20}", parts[0])
+                or len(parts) != 1 or not re.fullmatch(prefix + r"\.[a-p]{20}", parts[0])
                 or not isinstance(entry.get("token"), str)
                 or not re.fullmatch(r"[A-Za-z_]\w*", entry["token"], re.ASCII)):
             return None
@@ -101,7 +108,7 @@ def _exact(root, tickets, files, sources):
             if (isinstance(file, str) and file in files and files[file].suffix == (".m" if entry.get("language") == "objc" else ".swift") and type(line) is int and line >= 1
                     and type(column) is int and column >= 1):
                 requested[file].append((key, line, column, entry.get("sha256"), entry.get("constructor"),
-                                        entry.get("token") if entry.get("objcAnchor") == "creation" else None))
+                                        entry.get("token") if is_creation(entry) else None))
 
     result = {}
     for file, records in requested.items():
