@@ -25,6 +25,15 @@ final class Home {
         detail.text = "hello"
         return detail
     }
+    lazy var subtitle: UILabel = {
+        let label = UILabel()
+        label.text = "lazy"
+        return label
+    }()
+    func fromFactory() -> UIView {
+        let existing = UIView()
+        return existing
+    }
 }
 """
 PATH = Path("Home.swift")
@@ -95,6 +104,39 @@ class SwiftCreationTests(unittest.TestCase):
         self.assertEqual(hits(SOURCE)[0]["kind"], "ambiguous")
         self.assertFalse(workflow.confirm_frame(target, dict(ticket=ticket), last))
 
+    def test_creation_tickets_cannot_fall_back_to_legacy_proof(self):
+        uid = common.identifier()
+        box = [0, 0, .2, .2]
+        element = dict(label="", rect=box, identifier="llswift."+"a"*20)
+        ticket = dict(id=uid, installID=self.install, kind="fix", sent=True, created=0, rect=box,
+                      note="标题", context="", screen="", elements=[element])
+        last = dict(number=1, installID=common.identifier())
+        target = SimpleNamespace(root=self.root, local=self.root)
+        for role in ("UIKit · 创建 · UILabel", "UIKit · 重复实例"):
+            element["role"] = role
+            self.assertFalse(workflow.valid_ticket(ticket, uid))
+            self.assertFalse(workflow.confirm_frame(target, dict(ticket=ticket), last))
+            element["site"] = "b"*16
+            self.assertTrue(workflow.valid_ticket(ticket, uid))
+            del element["site"]
+        element["role"] = "UILabel"
+        self.assertTrue(workflow.valid_ticket(ticket, uid))
+        self.assertTrue(workflow.confirm_frame(target, dict(ticket=ticket), last))
+
+    def test_coverage_for_missing_tools_and_manifest_entries(self):
+        config = dict(sourceRoot=str(self.root))
+        manifest = self.root/"args.json"
+        common.save(manifest, {})
+        files = {PATH: SOURCE, Path("Other.swift"): "struct Value {}", Path("Home.m"): "// no flags"}
+        with patch.dict(os.environ, {OPTION:"1", "LOOPLAB_OBJC_AST_ARGUMENTS":str(manifest)}), \
+             patch.object(instrument, "edit_root", return_value=self.root), \
+             patch.object(target_scope, "scoped_sources", return_value=files), \
+             patch.object(instrument, "command", return_value=str(self.root/"missing/bin/swiftc")):
+            self.assertEqual(instrument.swift_flags(config, {}, self.root, self.install), [])
+        report = common.read(self.root/"creation-coverage.json")
+        self.assertEqual((report["anchors"], report["coveredFiles"], report["totalFiles"]), (0, 0, 3))
+        self.assertEqual(report["skipped"], dict(noFullUIKitImport=1, missingSwiftParser=1, missingArguments=1))
+
     @unittest.skipUnless(shutil.which("swiftc"), "requires Swift toolchain")
     def test_real_parser_and_host_vfs(self):
         # Linux 的 Swift 工具链没有 xcrun。仅替换查找工具链的步骤。
@@ -130,6 +172,21 @@ struct Page: View {
 """
         with patch.object(instrument, "command", side_effect=command):
             self.assertEqual(instrument.parse(self.root, [SOURCE]), [[]])
+            unsafe = [
+                "import UIKit\n@inlinable public func f() -> UILabel { let x = UILabel(); return x }",
+                "import class UIKit.UILabel\nfunc f() { let x = UILabel() }",
+                "import UIKit\nclass C { let __llUIKitCreation = 42; let x = UILabel() }",
+                "import UIKit\nclass C { func UILabel() -> UIKit.UILabel { cached }; func f() { let x = UILabel() } }",
+                "import UIKit\nclass C { lazy var x = { let a = UILabel(); return other }() }",
+                "import UIKit\nclass C { lazy var x = { var a = UILabel(); return a }() }",
+                "import UIKit\nclass C { let a = UILabel(",
+            ]
+            diagnostics = []
+            self.assertEqual(instrument.parse(self.root, unsafe, uikit=True, diagnostics=diagnostics),
+                             [[] for _ in unsafe])
+            self.assertEqual([next(iter(d)) for d in diagnostics],
+                             ["unsupportedContext", "noFullUIKitImport", "helperConflict", "shadowedType",
+                              "unsupportedContext", "unsupportedContext", "syntaxError"])
             records, = instrument.parse(self.root, [mixed], uikit=True)
             data, entries = instrument.transform(PATH, mixed.encode(), records, b"// SwiftUI helper")
             self.assertEqual({e.get("token") for e in entries.values()}, {None, "button", "icon"})
@@ -151,7 +208,9 @@ struct Page: View {
             self.assertNotIn(b"SwiftUI", mapped)
             self.assertNotIn(b"accessibilityIdentifier", mapped)
             entries = source_locations.installation_index(cache, self.install)["sites"]
-            self.assertEqual({e["token"] for e in entries.values()}, {"title", "detail"})
+            self.assertEqual({e["token"] for e in entries.values()}, {"title", "detail", "label", "existing"})
+            coverage = common.read(cache/"creation-coverage.json")
+            self.assertEqual((coverage["anchors"], coverage["coveredFiles"], coverage["totalFiles"]), (4, 1, 1))
             site, entry = next((k, v) for k, v in entries.items() if v["token"] == "detail")
             self.assertEqual(entry["column"], SOURCE.splitlines()[4].encode().index(b"detail")+1)
             if sys.platform == "linux":
@@ -174,12 +233,22 @@ public func objc_getAssociatedObject(_ view: UIView, _ key: UnsafeRawPointer) ->
     view.bindings[UInt(bitPattern: key)]
 }
 """)
+        (self.root/"Factory.swift").write_text("""
+import UIKit
+extension Home {
+    func UIView() -> UIKit.UIView { UIKit.UIView() }
+}
+""")
         (self.root/"main.swift").write_text(f"""
 import UIKit
 @testable import LoopLabMarkup
 MainActor.assumeIsolated {{
 let home = Home()
 let view = home.make()
+precondition(home.subtitle === home.subtitle && home.subtitle.text == "lazy")
+precondition(loopLabCreation(home.subtitle) != nil)
+precondition(loopLabCreation(home.fromFactory()) == nil)
+loopLabSwiftCreation(view, "0000000000000000", "llswift.aaaaaaaaaaaaaaaaaaaa")
 precondition(view.text == "hello" && view.accessibilityIdentifier == nil)
 precondition(loopLabCreation(home.title) != nil)
 precondition(loopLabCreation(view)?.site == "{site}")
@@ -197,5 +266,5 @@ precondition(loopLabCreation(view) == nil && view.accessibilityIdentifier == "bu
                       "-module-name", "LoopLabMarkup", "-DDEBUG", "-DLOOPLAB_TARGET_SCOPE",
                       ROOT/"Overlay/ObjCAnchor.swift", "-o", "Anchor.o")
         swift_flags = shlex.split(flags[0].split("=", 1)[1])
-        compile_swift(*swift_flags, self.root/PATH, "main.swift", "UIKit.o", "Anchor.o", "-o", "sample")
+        compile_swift(*swift_flags, self.root/PATH, "Factory.swift", "main.swift", "UIKit.o", "Anchor.o", "-o", "sample")
         common.command([self.root/"sample"], cwd=self.root)

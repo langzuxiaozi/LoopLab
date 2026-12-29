@@ -484,7 +484,8 @@ struct LoopCapture {
             return Assessment(problem: "没有在原选区找到相同的控件或列表实例。")
         }
         // 创建键仅证明声明，不证明动态行或页面生命周期身份。实验版要求本人明确确认复拍。
-        if ticket.elements?.first?.role.hasPrefix(LLElement.creationPrefix) == true {
+        if let primary = ticket.elements?.first, primary.role.hasPrefix(LLElement.creationPrefix) {
+            guard primary.site != nil else { return Assessment(problem: "原创建标记缺失，请重新圈选。") }
             return Assessment(problem: "UIKit 创建标记只证明控件声明，请核对是否为原来的实例后手动确认复拍。",
                               reflow: layout, manualOnly: true)
         }

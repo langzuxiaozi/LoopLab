@@ -1,10 +1,11 @@
 """只向选中的开发构建传入编译器视图。无永久 Swift 改写，无工程插件和全局 Xcode 设置。"""
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sys
 
 import agent
 from common import ROOT, Problem, command, edit_root, read, save, save_bytes, valid_id
@@ -39,12 +40,14 @@ def resume_argument(config, browse):
     return entry["argument"] + "=" + browse
 
 
-def parse(root, texts, *, uikit=False):
+def parse(root, texts, *, uikit=False, diagnostics=None):
     # SwiftSyntax 与正在使用的 Xcode 同源。按工具链路径、版本和辅助程序内容缓存，
     # 不在仓库里分发预编译二进制，也不要求业务应用引入语法解析依赖。
     compiler = Path(command(["xcrun","--find","swiftc"]))
     host = compiler.parent.parent / "lib/swift/host"
     if not (host / "SwiftParser.swiftmodule").exists():
+        if diagnostics is not None:
+            diagnostics.extend({"missingSwiftParser": 1} for _ in texts)
         return [[] for _ in texts]
     source = ROOT / "Tools/Sites.swift"
     version = command(["xcrun","swiftc","--version"])
@@ -56,7 +59,13 @@ def parse(root, texts, *, uikit=False):
     if parser.is_symlink():
         raise Problem("解析工具不能通过符号链接加载")
     args = [parser, "--uikit"] if uikit else [parser]
-    return json.loads(command(args,stdin=json.dumps(texts,ensure_ascii=False).encode(),timeout=90))
+    if diagnostics is not None:
+        args.append("--report")
+    result = json.loads(command(args,stdin=json.dumps(texts,ensure_ascii=False).encode(),timeout=90))
+    if diagnostics is None:
+        return result
+    diagnostics.extend(row["skipped"] for row in result)
+    return [row["sites"] for row in result]
 
 
 def _structure(record):
@@ -105,7 +114,10 @@ def transform(path, raw, sites, helper):
                 str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
             entry.update(language="swift", swiftAnchor="creation", token=word, parts=[key])
             edits.append((arg, arg, b"__llUIKitCreation("))
-            edits.append((finish, finish, f', "{token}", "{key}")'.encode()))
+            callee = record.get("callee", record["creationType"])
+            if not re.fullmatch(r"(?:UIKit\.)?UI[A-Za-z]+", callee):
+                raise Problem("Swift UIKit 构造名称无效")
+            edits.append((finish, finish, f', {callee}.self, "{token}", "{key}")'.encode()))
         elif "constructor" in record:
             structure = _structure(record)
             ordinal[structure] += 1
@@ -142,7 +154,7 @@ def transform(path, raw, sites, helper):
     return b"".join(parts), index
 
 
-def _parsed_views(folder, root, files=None):
+def _parsed_views(folder, root, files=None, *, skipped=None):
     """限制一次送入 SwiftSyntax 的源码量。只解析 Swift，按路径排序使分批不影响映射摘要。"""
     batch, size = [], 0
     uikit = files is not None and os.environ.get("LOOPLAB_SWIFT_UIKIT_CREATION") == "1"
@@ -151,7 +163,13 @@ def _parsed_views(folder, root, files=None):
 
     def parsed():
         texts = [text for _, text in batch]
-        sites = parse(root, texts, uikit=True) if uikit else parse(root, texts)
+        if uikit:
+            diagnostics = [] if skipped is not None else None
+            sites = parse(root, texts, uikit=True, diagnostics=diagnostics)
+            for (path, _), reasons in zip(batch, diagnostics or []):
+                skipped[path].update(reasons)
+        else:
+            sites = parse(root, texts)
         if len(sites) != len(batch):
             raise Problem("Swift 解析结果不完整，拒绝错配定位")
         return zip(batch, sites)
@@ -161,6 +179,8 @@ def _parsed_views(folder, root, files=None):
             continue
         text = files[path]
         if "SwiftUI" not in text and not (uikit and "UIKit" in text):
+            if uikit and skipped is not None:
+                skipped[path]["noFullUIKitImport"] += 1
             continue
         count = len(text.encode())
         if batch and (len(batch) >= 64 or size + count > 2 * 1024 * 1024):
@@ -198,17 +218,59 @@ def _compiler_paths(mapping, settings, digest):
     mapping.extend(aliases)
 
 
+def _coverage(root, build, selected, languages, skipped, entries, outcome):
+    """以启用语言的宿主文件数为分母，包括无构造语句和未配置 OC 参数的文件。"""
+    hits = Counter(e["file"] for e in entries.values()
+                   if e.get("swiftAnchor") == "creation" or e.get("objcAnchor") == "creation")
+    files = {}
+    totals = Counter()
+    for path in sorted(selected if selected is not None else ()):
+        if path.suffix not in languages:
+            continue
+        reasons = skipped[path]
+        count = hits[str(path)]
+        if not count and not reasons:
+            reasons["noSupportedCreation" if outcome == "complete" else "incomplete"] += 1
+        totals.update(reasons)
+        files[str(path)] = dict(anchors=count, skipped=reasons)
+    covered = sum(row["anchors"] > 0 for row in files.values())
+    report = dict(build=build, outcome=outcome, files=files, skipped=totals,
+                  anchors=sum(hits.values()), coveredFiles=covered, totalFiles=len(files))
+    destination = root / "creation-coverage.json"
+    save(destination, report)
+    print(f"UIKit 创建定位 {outcome}，{report['anchors']} 个锚点，"
+          f"覆盖 {covered}/{len(files)} 个宿主文件，报告 {destination}", file=sys.stderr)
+
+
 def swift_flags(config, settings, root, build):
     """LLVM VFS 只覆盖授权的宿主 Swift 和 Objective-C 文件，其他 Target 保留原参数。"""
-    if not config.get("sourceRoot"):
-        return []
-    folder = edit_root(config)
-    # 将解析次序固定为相对路径顺序。遍历目录顺序变化不应让相同的编译输入失去缓存。
-    import target_scope
-    selected = target_scope.scoped_sources(config, app_only=True)
-    inputs = _parsed_views(folder, root, selected)
+    languages = set()
+    if os.environ.get("LOOPLAB_SWIFT_UIKIT_CREATION") == "1":
+        languages.add(".swift")
+    if os.environ.get("LOOPLAB_OBJC_AST_ARGUMENTS"):
+        languages.add(".m")
+    skipped = defaultdict(Counter) if languages else None
+    entries = {}
+    selected = None
+    outcome = "failed"
+    try:
+        if not config.get("sourceRoot"):
+            outcome = "noSourceRoot"
+            return []
+        import target_scope
+        selected = target_scope.scoped_sources(config, app_only=True)
+        flags = _build_flags(edit_root(config), settings, root, build, selected, entries, skipped)
+        outcome = "complete" if selected is not None else "unregistered"
+        return flags
+    finally:
+        if languages:
+            _coverage(root, build, selected, languages, skipped, entries, outcome)
+
+
+def _build_flags(folder, settings, root, build, selected, entries, skipped):
+    inputs = _parsed_views(folder, root, selected, skipped=skipped)
     helper = (ROOT / "Tools/Marker.swift").read_bytes()
-    mapping, entries = [], {}
+    mapping = []
     # Xcode 跟踪原 Swift 文件和编译参数，但不保证跟踪 VFS 映射背后的替身文件。
     # 逐文件计入实际送给编译器的完整内容，覆盖解析器更新、辅助定义更新和标记变化。
     # 路径以 NUL 分隔，后接固定长度的内容摘要。只保留一个滚动摘要，不拼接整份工程。
@@ -241,7 +303,7 @@ def swift_flags(config, settings, root, build):
     creation_definitions = {}
     objc = selected is not None and objc_sites.maps(folder, selected, out, entries, mapping, inputs_digest,
                                                     ast_arguments=ast_arguments,
-                                                    creation_definitions=creation_definitions)
+                                                    creation_definitions=creation_definitions, skipped=skipped)
     if not entries:
         return []
     if not valid_id(build):

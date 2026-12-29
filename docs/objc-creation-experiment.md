@@ -6,11 +6,14 @@
 
 ## 已实现
 
-- 使用 libclang AST 确认独立的单变量局部 UIView 子类声明，第一版仅接收直接的单行 `[Class new]` 和 `[[Class alloc] init]`。保留原声明和求值，宏展开在原作用域追加绑定。复杂表达式、多声明、宏、同方法内同名局部声明和不支持的构造方式保守跳过。
+- 使用 libclang AST 确认独立的单变量局部 UIView 子类声明和直接成员变量赋值，仅接收直接的单行 `[Class new]` 和 `[[Class alloc] init]`。保留原声明和求值，宏展开在原作用域追加绑定。复杂表达式、多声明、宏、同方法内同名局部声明和不支持的构造方式保守跳过。
+- 例如 Market 中的 `_nameLabel = [UILabel new];`。要求左侧 AST 指向真实实例变量，控件声明类型与构造类型一致，语句直接位于复合语句中。局部变量赋值、`self.nameLabel = ...`、宏展开及同方法内同名的多次候选创建都跳过。
 - Clang VFS 替身文件长度、换行和其他源码偏移保持不变，原始源码 SHA256 不变。
 - 不向 UIView 设置 accessibilityIdentifier。已有业务 ID 优先；否则通过关联对象存储安装内 site 和独立结构键（相对路径、OC 方法 USR、变量名）。
 - Mac 对安装索引、新类型、标识及当前文件摘要逐项校验；重复实例以 ambiguous 返回。创建键只证明声明，跨安装复拍必须手动确认；没有业务实例身份时不宣称已找到唯一实例。
 - 默认未提供清单时，不调用 libclang，也不要求安装 Python clang 包。
+
+进入映射阶段后，构建缓存下的 `creation-coverage.json` 记录文件覆盖率和跳过原因。详见 [报告说明](swift-uikit-creation.md#查看-swift-和-oc-的覆盖率)。Swift 和 OC 共用首个创建绑定保护，复拍要求原安装和当前安装均有可核验的创建索引。
 
 ## 本地验证
 
@@ -31,7 +34,7 @@ for name in Market Bookshelf; do
 done
 ```
 
-未加载 Python clang 包时 11 项实验测试跳过，19 项原有插桩与定位测试通过。加载后全量 291 项中 290 项通过，包括 11 项实验测试。唯一报错为 `test_market.MarketTests.test_real_target_membership` 缺少 `/usr/bin/plutil`，基线 280 项中也只有该项报错。VFS 与 imacros 测试使用真实 JSON 清单和 libclang，模拟宿主源码选择，检查实际 AST 中的两次绑定调用。ARC/MRC 验证使用最小 Objective-C 类型声明。
+未加载 Python clang 包时 OC 实验测试跳过。加载后在 Swift 6.0.3 环境中全量 298 项中 297 项通过，包括 13 项 OC 创建定位测试。唯一报错为 `test_market.MarketTests.test_real_target_membership` 缺少 `/usr/bin/plutil`，基线 280 项中也只有该项报错。VFS 与 imacros 测试使用真实 JSON 清单和 libclang，模拟宿主源码选择，检查实际 AST 中的两次绑定调用。ARC/MRC 验证使用最小 Objective-C 类型声明。
 
 两次样例构建均在调用 xcodebuild 时停止。Linux 未验证 Xcode、Swift/UIKit 编译链接、签名、安装或真机行为。
 

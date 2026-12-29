@@ -1,6 +1,7 @@
-"""实验性 OC 创建定位器：由 libclang 证明局部声明，不猜测任意表达式。
+"""实验性 OC 创建定位器：由 libclang 证明局部声明和成员变量赋值，不猜测任意表达式。
 仅显式启用；未能解析 TU 时拒绝注入。原业务文件、AX 标识不变。
 """
+import base64
 from bisect import bisect_left
 from collections import Counter
 import hashlib
@@ -13,7 +14,7 @@ from common import Problem
 
 # 第一版刻意只处理独立、单行、直接 new 或 alloc/init 声明。语法完整合法
 # 由 AST 进一步验证；正则只负责限制重写范围，不替代语义分析。
-_SAFE = re.compile(rb'(?P<type>[A-Za-z_]\w*)[ \t]*\*[ \t]*(?P<name>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:\[(?P<new>[A-Za-z_]\w*)[ \t]+new\]|\[\[(?P<alloc>[A-Za-z_]\w*)[ \t]+alloc\][ \t]+init\])[ \t]*;')
+_SAFE = re.compile(rb'(?:(?P<type>[A-Za-z_]\w*)[ \t]*\*[ \t]*)?(?P<name>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:\[(?P<new>[A-Za-z_]\w*)[ \t]+new\]|\[\[(?P<alloc>[A-Za-z_]\w*)[ \t]+alloc\][ \t]+init\])[ \t]*;')
 _ID = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
 
 
@@ -75,7 +76,7 @@ def _validate(arguments):
         raise Problem("OC AST 参数含不允许或不完整的选项")
 
 
-def declarations(path, raw, filename, arguments):
+def declarations(path, raw, filename, arguments, *, skipped=None):
     """返回安全创建语句的字节范围和原始源码锚点。跨作用域同名时不猜测。"""
     try:
         from clang import cindex as c
@@ -103,54 +104,106 @@ def declarations(path, raw, filename, arguments):
     proposed = []
     digest = _digest(raw)
 
+    def skip(reason):
+        if skipped is not None:
+            skipped[reason] += 1
+
+    def inspect(cursor, owner):
+        # ARC 会在赋值表达式外加一层临时清理节点。只从复合语句的直接子项进入。
+        local = cursor.kind == c.CursorKind.DECL_STMT
+        if local:
+            children = list(cursor.get_children())
+            if len(children) != 1 or children[0].kind != c.CursorKind.VAR_DECL:
+                return
+            var = children[0]
+        else:
+            while cursor.kind == c.CursorKind.UNEXPOSED_EXPR:
+                children = list(cursor.get_children())
+                if len(children) != 1:
+                    return
+                cursor = children[0]
+            if cursor.kind != c.CursorKind.BINARY_OPERATOR:
+                return
+            children = list(cursor.get_children())
+            if len(children) != 2 or children[0].kind != c.CursorKind.MEMBER_REF_EXPR:
+                return
+            var = children[0]
+            if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
+                return
+
+        extent = cursor.extent
+        if not (extent.start.file and extent.end.file and
+                extent.start.file.name == filename == extent.end.file.name):
+            return
+        begin, end = extent.start.offset, extent.end.offset
+        if not local:
+            terminator = re.compile(rb"[ \t]*;").match(raw, end)
+            if not terminator:
+                return
+            end = terminator.end()
+        statement = raw[begin:end]
+        match = _SAFE.fullmatch(statement)
+        if not match or bool(match["type"]) != local:
+            return
+        if raw[raw.rfind(b"\n", 0, begin)+1:begin].strip() or macros[bisect_left(macros, begin)] < end:
+            skip("macroOrContext")
+            return
+        constructed = match["new"] or match["alloc"]
+        if (var.spelling.encode() != match["name"] or not _is_view(var, c)
+                or var.type.get_pointee().get_declaration().spelling.encode() != constructed
+                or (local and match["type"] != constructed)):
+            skip("unverifiedViewType")
+            return
+        variable = match["name"].decode()
+        if not local:
+            locals_seen[owner, variable] += 1
+        identity = variable if local else "ivar:" + variable
+        stable = _digest(f"{path}/{owner}/{identity}".encode())[:20].translate(_ID)
+        site = _digest(f"objc-creation/{path}/{digest}/{begin}".encode())[:16]
+        token_offset = begin + match.start("name")
+        name = "llobjc." + stable
+        # 紧凑赋值如 _v=[UIView new]; 也要保持字节长度，Base32 保留完整的 64 位 site。
+        macro = (("LLC_" + site).encode() if local else
+                 b"LL" + base64.b32encode(bytes.fromhex(site)).rstrip(b"="))
+        if len(macro) + 1 > end - begin:
+            skip("shortStatement")
+            return
+        entry = dict(file=str(path), line=raw.count(b"\n", 0, token_offset)+1,
+                     column=token_offset-raw.rfind(b"\n", 0, token_offset),
+                     sha256=digest, parts=[name], language="objc",
+                     objcAnchor="creation", token=variable)
+        if not local:
+            entry["ivar"] = True
+        proposed.append((owner, (begin, end, site, entry, statement, name, macro)))
+
     def visit(cursor, parent=None, owner=None):
         kind = cursor.kind
         if kind in (c.CursorKind.OBJC_INSTANCE_METHOD_DECL, c.CursorKind.OBJC_CLASS_METHOD_DECL):
             owner = cursor.get_usr()
         if owner and kind == c.CursorKind.VAR_DECL:
             locals_seen[owner, cursor.spelling] += 1
-        if kind == c.CursorKind.DECL_STMT and parent == c.CursorKind.COMPOUND_STMT and owner:
-            children = list(cursor.get_children())
-            if len(children) == 1 and children[0].kind == c.CursorKind.VAR_DECL:
-                var = children[0]
-                extent = cursor.extent
-                if (extent.start.file and extent.end.file and
-                        extent.start.file.name == filename == extent.end.file.name):
-                    begin, end = extent.start.offset, extent.end.offset
-                    statement = raw[begin:end]
-                    match = _SAFE.fullmatch(statement)
-                    prefix = raw[raw.rfind(b"\n", 0, begin)+1:begin]
-                    # 仅独立局部声明：不转移宏、条件表达式、复合声明、属性访问或多行语句。
-                    if (match and not prefix.strip() and macros[bisect_left(macros, begin)] >= end and
-                            var.spelling.encode() == match["name"] and
-                            match["type"] == (match["new"] or match["alloc"]) and _is_view(var, c)):
-                        variable = match["name"].decode()
-                        stable = _digest(f"{path}/{owner}/{variable}".encode())[:20].translate(_ID)
-                        site = _digest(f"objc-creation/{path}/{digest}/{begin}".encode())[:16]
-                        token_offset = begin + match.start("name")
-                        name = "llobjc." + stable
-                        macro = ("LLC_" + site).encode()
-                        if len(macro) + 1 <= end - begin:
-                            entry = dict(file=str(path), line=raw.count(b"\n", 0, token_offset)+1,
-                                         column=token_offset-raw.rfind(b"\n", 0, token_offset),
-                                         sha256=digest, parts=[name], language="objc",
-                                         objcAnchor="creation", token=variable)
-                            proposed.append((owner, (begin, end, site, entry, statement, name, macro)))
-        # 剔除系统头文件的巨大 AST，保留主文件层级和翻译单元。
+        if owner and parent == c.CursorKind.COMPOUND_STMT:
+            inspect(cursor, owner)
         for child in cursor.get_children():
             if child.location.file and child.location.file.name == filename:
                 visit(child, kind, owner)
 
     visit(tu.cursor)
-    return [row for owner, row in proposed if locals_seen[owner, row[3]["token"]] == 1]
+    accepted = []
+    for owner, row in proposed:
+        if locals_seen[owner, row[3]["token"]] == 1:
+            accepted.append(row)
+        else:
+            skip("duplicateName")
+    return accepted
 
 
-def transform(path, raw, filename, arguments):
+def transform(path, raw, filename, arguments, *, skipped=None):
     """等长替换，声明和原右值仍在原作用域执行，仅附加一次绑定。"""
     mapped = bytearray(raw)
     entries = {}
     definitions = {}
-    for begin, end, site, entry, statement, name, macro in declarations(path, raw, filename, arguments):
+    for begin, end, site, entry, statement, name, macro in declarations(path, raw, filename, arguments, skipped=skipped):
         if site in entries:
             raise Problem("OC 创建位置冲突")
         mapped[begin:end] = macro.ljust(end-begin-1) + b";"

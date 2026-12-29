@@ -18,12 +18,21 @@ def valid_text(value, limit):
             and all(not 0xD800 <= ord(c) <= 0xDFFF for c in value))
 
 
+def _creation_role(role):
+    return role == "UIKit · 重复实例" or role.startswith("UIKit · 创建 · ")
+
+
 def confirm_frame(target, item, last):
     """手机用当前页面和命中元素写入证明，Mac 对比原始标注、轮次、安装与本机索引。
     PNG 和证明可能分两次到达。信息不完整时继续等待，不把不匹配的数据作为本人可接受的版本。
     """
     ticket = item["ticket"]
     primary = (ticket.get("elements") or [{}])[0]
+    role = primary.get("role", "")
+    if role == "UIKit · 重复实例":
+        return False
+    if _creation_role(role) and not primary.get("site"):
+        return False
     uid, number, build = ticket["id"], last["number"], last["installID"]
     path = target.local / f"{uid}.{number}.match.json"
     if not ticket.get("browse") and not ticket.get("viewport") and not primary.get("site") and not path.exists():
@@ -64,8 +73,6 @@ def confirm_frame(target, item, last):
         verified["restoredLayers"] = proof["restoredLayers"]
     if primary.get("identifier") and proof.get("identifier") != primary["identifier"]:
         return False
-    if primary.get("role") == "UIKit · 重复实例":
-        return False
     if primary.get("site"):
         from source_locations import installation_index, verified_site, is_creation
         site = proof.get("site")
@@ -75,8 +82,13 @@ def confirm_frame(target, item, last):
         creation = is_creation(entry)
         if creation and not proof.get("manual"):
             return False
-        if primary.get("role", "").startswith("UIKit · 创建 · ") and not creation:
-            return False
+        if _creation_role(role):
+            if not creation:
+                return False
+            original = verified_site(installation_index(target.root, ticket.get("installID")),
+                                     primary["site"], primary["identifier"])
+            if not original or not is_creation(original):
+                return False
         verified.update(identifier=primary["identifier"],site=site)
     item["matched"] = verified
     return True
@@ -114,6 +126,9 @@ def valid_ticket(ticket, uid):
                 text = item.get(key)
                 if not isinstance(text, str) or len(text) > limit or any(0xD800 <= ord(c) <= 0xDFFF for c in text):
                     return False
+            if _creation_role(item["role"]) and ("site" not in item or not re.fullmatch(
+                    r"ll(?:objc|swift)\.[a-p]{20}", item["identifier"])):
+                return False
             if "site" in item and (not isinstance(item["site"], str) or not re.fullmatch(r"[0-9a-f]{16}", item["site"])):
                 return False
     return (ticket.get("kind") in ("ask", "fix") and type(ticket.get("sent")) is bool

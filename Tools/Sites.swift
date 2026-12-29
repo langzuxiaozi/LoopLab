@@ -19,6 +19,7 @@ private struct Site: Encodable {
     /// 仅用于标注有稳定身份的循环行。记录外层显式标识的源码偏移，绝不发送 Swift 表达式给设备。
     var row: Int?
     var creationType: String?
+    var callee: String?
     var creationEnd: Int?
 }
 
@@ -180,77 +181,146 @@ private final class UIKitSites: SyntaxVisitor {
         "UIProgressView", "UIActivityIndicatorView", "UISegmentedControl", "UIPageControl"
     ]
 
+    private var shadowed = Set<String>()
+    private(set) var skipped: [String: Int] = [:]
+
     init(_ file: SourceFileSyntax) {
         lines = SourceLocationConverter(fileName: "", tree: file)
         super.init(viewMode: .sourceAccurate)
+        // 同名函数、局部值、类型别名都可能使 UILabel() 不再指向 UIKit 构造器。
+        var previous = ""
+        for token in file.tokens(viewMode: .sourceAccurate) {
+            let name = token.text.trimmingCharacters(in: CharacterSet(charactersIn: "`"))
+            if ["func", "var", "let", "class", "struct", "enum", "typealias"].contains(previous) {
+                shadowed.insert(name)
+            }
+            previous = name
+        }
     }
 
-    var found: [Site] {
+    func results() -> [Site] {
         candidates.filter { site in
-            guard let owner = site.owner else { return false }
-            return counts[owner] == 1
+            guard let owner = site.owner, counts[owner] == 1 else {
+                skipped["duplicateName", default: 0] += 1
+                return false
+            }
+            return true
+        }
+    }
+
+    // 仅允许立即调用的 lazy 闭包直接返回刚创建的常量。绑定位置仍在内部构造调用处。
+    private func lazyOwner(_ closure: ClosureExprSyntax, node: VariableDeclSyntax, name: String) -> String? {
+        guard node.bindingSpecifier.text == "let", closure.signature == nil,
+              node.parent?.parent?.id == closure.statements.id,
+              let last = closure.statements.last?.item.as(ReturnStmtSyntax.self),
+              last.expression?.as(DeclReferenceExprSyntax.self)?.baseName.text == name,
+              let invocation = closure.parent?.as(FunctionCallExprSyntax.self),
+              invocation.arguments.isEmpty, invocation.trailingClosure == nil,
+              let binding = invocation.parent?.parent?.as(PatternBindingSyntax.self),
+              let property = binding.parent?.parent?.as(VariableDeclSyntax.self),
+              property.attributes.isEmpty, property.bindings.count == 1, binding.accessorBlock == nil,
+              property.modifiers.contains(where: { $0.name.text == "lazy" })
+        else { return nil }
+        return binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
+    }
+
+    private func disallowsPrivateHelper(_ attributes: AttributeListSyntax) -> Bool {
+        attributes.contains { item in
+            guard let name = item.as(AttributeSyntax.self)?.attributeName.trimmedDescription else { return true }
+            return ["inlinable", "_transparent", "_alwaysEmitIntoClient"].contains(name)
         }
     }
 
     override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
-        // 不跨越闭包、宏、条件编译和计算属性推断身份。重载或多分支同名时放弃定位。
+        guard let binding = node.bindings.first,
+              let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier else { return .visitChildren }
         var path: [String] = []
+        var unsafeContext = false
         var parent = node.parent
         while let current = parent {
-            if current.is(ClosureExprSyntax.self) || current.is(AccessorBlockSyntax.self)
-                || current.is(IfConfigDeclSyntax.self) || current.is(MacroExpansionExprSyntax.self) {
-                return .skipChildren
+            if let closure = current.as(ClosureExprSyntax.self) {
+                if let property = lazyOwner(closure, node: node, name: name.text) {
+                    path.append("lazy:" + property)
+                } else {
+                    unsafeContext = true
+                }
             }
+            if current.is(AccessorBlockSyntax.self) || current.is(IfConfigDeclSyntax.self)
+                || current.is(MacroExpansionExprSyntax.self) { unsafeContext = true }
             if let type = current.as(ClassDeclSyntax.self) { path.append("class:" + type.name.text) }
             if let type = current.as(StructDeclSyntax.self) { path.append("struct:" + type.name.text) }
             if let type = current.as(EnumDeclSyntax.self) { path.append("enum:" + type.name.text) }
             if let ext = current.as(ExtensionDeclSyntax.self) { path.append("ext:" + ext.extendedType.trimmedDescription) }
-            if let method = current.as(FunctionDeclSyntax.self) { path.append("func:" + method.name.text) }
-            if current.is(InitializerDeclSyntax.self) { path.append("init") }
+            if let method = current.as(FunctionDeclSyntax.self) {
+                path.append("func:" + method.name.text)
+                if disallowsPrivateHelper(method.attributes) { unsafeContext = true }
+            }
+            if let initializer = current.as(InitializerDeclSyntax.self) {
+                path.append("init")
+                if disallowsPrivateHelper(initializer.attributes) { unsafeContext = true }
+            }
             parent = current.parent
         }
-        guard !path.isEmpty else { return .visitChildren }
-        for binding in node.bindings {
-            if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
-                counts[path + [name], default: 0] += 1
+        for item in node.bindings {
+            if let id = item.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
+                counts[path + [id], default: 0] += 1
             }
         }
-        guard node.attributes.isEmpty, node.bindings.count == 1, let binding = node.bindings.first,
-              binding.accessorBlock == nil,
-              let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
-              name.text.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil,
-              let call = binding.initializer?.value.as(FunctionCallExprSyntax.self),
-              call.trailingClosure == nil, call.rightParen != nil else { return .visitChildren }
+        guard let call = binding.initializer?.value.as(FunctionCallExprSyntax.self) else { return .visitChildren }
         let callee = call.calledExpression.trimmedDescription
-        let type = callee.hasPrefix("UIKit.") ? String(callee.dropFirst(6)) : callee
+        let qualified = callee.hasPrefix("UIKit.")
+        let type = qualified ? String(callee.dropFirst(6)) : callee
         guard Self.views.contains(type) else { return .visitChildren }
+        if shadowed.contains("UIKit") || (!qualified && shadowed.contains(type)) {
+            skipped["shadowedType", default: 0] += 1
+            return .visitChildren
+        }
+        guard !unsafeContext, !path.isEmpty, node.attributes.isEmpty, node.bindings.count == 1,
+              binding.accessorBlock == nil,
+              name.text.range(of: #"\A[A-Za-z_][A-Za-z0-9_]*\z"#, options: .regularExpression) != nil,
+              call.trailingClosure == nil, call.rightParen != nil else {
+            skipped["unsupportedContext", default: 0] += 1
+            return .visitChildren
+        }
         let position = name.positionAfterSkippingLeadingTrivia
         let location = lines.location(for: position)
         candidates.append(Site(start: position.utf8Offset, end: name.endPositionBeforeTrailingTrivia.utf8Offset,
                                argument: call.positionAfterSkippingLeadingTrivia.utf8Offset,
                                line: location.line, column: location.column, parts: [],
-                               owner: path + [name.text], creationType: type,
+                               owner: path + [name.text], creationType: type, callee: callee,
                                creationEnd: call.endPositionBeforeTrailingTrivia.utf8Offset))
         return .visitChildren
     }
 }
 
-/// 同一批次只启动一个解析进程。单文件完成后释放树，不在轨迹中保存完整业务文本。
-private func collect(_ text: String) -> [Site] {
+private struct Analysis: Encodable {
+    var sites: [Site] = []
+    var skipped: [String: Int] = [:]
+}
+
+private func collect(_ text: String) -> Analysis {
     let file = Parser.parse(source: text)
-    guard !file.hasError else { return [] }
-    let imports = file.statements.compactMap { $0.item.as(ImportDeclSyntax.self)?.path.first?.name.text }
-    var result: [Site] = []
-    if imports.contains("SwiftUI") {
+    guard !file.hasError else { return Analysis(skipped: ["syntaxError": 1]) }
+    let imports = file.statements.compactMap { $0.item.as(ImportDeclSyntax.self) }
+    var result = Analysis()
+    if imports.contains(where: { $0.path.first?.name.text == "SwiftUI" }) {
         let index = Sites(file)
         index.walk(file)
-        result += index.found
+        result.sites += index.found
     }
-    if CommandLine.arguments.contains("--uikit"), imports.contains("UIKit") {
-        let index = UIKitSites(file)
-        index.walk(file)
-        result += index.found
+    guard CommandLine.arguments.contains("--uikit") else { return result }
+    guard imports.contains(where: { $0.importKindSpecifier == nil && $0.path.trimmedDescription == "UIKit" }) else {
+        result.skipped["noFullUIKitImport"] = 1
+        return result
     }
+    if ["__llUIKitCreation", "__llBindSwiftCreation"].contains(where: { text.contains($0) }) {
+        result.skipped["helperConflict"] = 1
+        return result
+    }
+    let index = UIKitSites(file)
+    index.walk(file)
+    result.sites += index.results()
+    result.skipped = index.skipped
     return result
 }
 
@@ -258,7 +328,9 @@ do {
     let input = FileHandle.standardInput.readDataToEndOfFile()
     let files = try JSONDecoder().decode([String].self, from: input)
     let entries = files.map(collect)
-    FileHandle.standardOutput.write(try JSONEncoder().encode(entries))
+    let output = try CommandLine.arguments.contains("--report")
+        ? JSONEncoder().encode(entries) : JSONEncoder().encode(entries.map { $0.sites })
+    FileHandle.standardOutput.write(output)
 } catch {
     // 调用端会停止生成调试替身。不可输出源码内容或把解析失败当成成功映射。
     FileHandle.standardError.write(Data("无法生成调试源码位置。\n".utf8))

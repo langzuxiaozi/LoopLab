@@ -118,17 +118,25 @@ def transform(path, raw):
     return (bytes(mapped) if mapped is not None else raw), entries
 
 
-def maps(folder, files, out, entries, mapping, digest, *, ast_arguments=None, creation_definitions=None):
+def maps(folder, files, out, entries, mapping, digest, *, ast_arguments=None, creation_definitions=None, skipped=None):
     count = 0
     for path in sorted(files):
         if path.suffix != ".m":
             continue
         raw = files[path].encode()
         content, index = transform(path, raw)
+        reasons = skipped[path] if skipped is not None else None
+        if ast_arguments is not None and str(path) not in ast_arguments and reasons is not None:
+            reasons["missingArguments"] += 1
         if ast_arguments is not None and str(path) in ast_arguments:
             import objc_creation
-            changed, creations, definitions = objc_creation.transform(
-                path, raw, folder / path, ast_arguments[str(path)])
+            try:
+                changed, creations, definitions = objc_creation.transform(
+                    path, raw, folder / path, ast_arguments[str(path)], skipped=reasons)
+            except Problem:
+                if reasons is not None:
+                    reasons["clangError"] += 1
+                raise
             # 两种等长变换只允许落在互不重叠的源码字节上。
             merged = bytearray(content)
             for i, (old, new) in enumerate(zip(raw, changed)):

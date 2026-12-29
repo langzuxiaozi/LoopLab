@@ -206,3 +206,36 @@ class CreationTests(unittest.TestCase):
         for role in ("UIKit · 重复实例", "UIKit · 创建 · UILabel"):
             element["role"] = role
             self.assertFalse(workflow.confirm_frame(target, item, last))
+
+    def test_synthesized_ivars_keep_scope_and_parse_in_arc_and_mrc(self):
+        raw = STUB.replace(b"- (void)load;", b"""@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *priceLabel;
+- (void)load;""").replace(b"    UILabel *title =", b"""    _nameLabel = [UILabel new];
+    _priceLabel = [[UILabel alloc] init];
+    UILabel *title =""")
+        for flags in (ARGS, ARGS[:-1]):
+            mapped, entries, definitions = objc_creation.transform(self.path, raw, self.file, flags)
+            ivars = [e for e in entries.values() if e.get("ivar")]
+            self.assertEqual({e["token"] for e in ivars}, {"_nameLabel", "_priceLabel"})
+            self.assertEqual(len(raw), len(mapped))
+            for entry in ivars:
+                self.assertEqual(entry["column"], 5)
+                self.assertTrue(raw.splitlines()[entry["line"]-1][4:].startswith(entry["token"].encode()))
+            header = objc_sites.write_header(self.root, entries, hashlib.sha256(), definitions)
+            tu = cindex.Index.create().parse(str(self.file), args=flags+["-imacros",str(header)],
+                                             unsaved_files=[(str(self.file),mapped)])
+            self.assertEqual([str(d) for d in tu.diagnostics if d.severity >= cindex.Diagnostic.Error], [])
+            self.assertEqual(sum(n.kind == cindex.CursorKind.CALL_EXPR and n.spelling == "LoopLabBindCreation"
+                                 for n in tu.cursor.walk_preorder()), 4)
+
+    def test_ivar_excludes_shadowed_assignment_macros_and_duplicates(self):
+        raw = STUB.replace(b"- (void)load;", b"""@property (nonatomic, strong) UILabel *titleLabel;
+- (void)load;""")
+        for case in (b"UILabel *_titleLabel;\n    _titleLabel = [UILabel new];",
+                     b"_titleLabel = [UILabel new];\n    _titleLabel = [UILabel new];",
+                     b"self.titleLabel = [UILabel new];",
+                     b"if (1) _titleLabel = [UILabel new];",
+                     b"#define new alloc\n    _titleLabel = [UILabel new];\n    #undef new"):
+            with self.subTest(case=case):
+                _, entries, _ = self.make(raw.replace(b"    UILabel *title =", b"    "+case+b"\n    UILabel *title ="))
+                self.assertEqual({e["token"] for e in entries.values()}, {"title", "detail"})

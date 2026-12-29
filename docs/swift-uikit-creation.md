@@ -26,11 +26,14 @@ unset LOOPLAB_SWIFT_UIKIT_CREATION
 import UIKit
 
 final class Home: UIViewController {
-    private let titleLabel = UILabel()
+    private lazy var titleLabel: UILabel = {
+        let label = UILabel()
+        label.text = "商品名称"
+        return label
+    }()
     override func viewDidLoad() {
         super.viewDidLoad()
         titleLabel.frame = CGRect(x: 24, y: 120, width: 280, height: 44)
-        titleLabel.text = "商品名称"
         view.addSubview(titleLabel)
 
         let action = UIButton(type: .system)
@@ -41,10 +44,23 @@ final class Home: UIViewController {
 }
 ```
 
-- 支持 UIView、UILabel、UIButton、UIImageView、UIStackView 等 16 个常用类型，完整列表见 [UIKitSites.views](../Tools/Sites.swift)。SwiftSyntax 只核对语法，绑定时还会检查运行对象是否为 UIView。
-- 当前限制为 ASCII 变量名，跳过同一声明路径的同名变量、多变量声明、带属性包装器的声明、闭包内部、条件编译块、工厂、隐式 .init 和自定义子类构造。不处理 Storyboard、XIB 或属性 setter 溯源。
+- 支持 UIView、UILabel、UIButton、UIImageView、UIStackView 等 16 个常用类型，完整列表见 [UIKitSites.views](../Tools/Sites.swift)。SwiftSyntax 排除同文件的同名工厂及类型遮蔽。运行时检查构造名是否为 UIView 元类型、实例是否为 UIView。后续绑定不能覆盖同一实例的首个创建锚点。
+- 当前限制为 ASCII 变量名，跳过同一声明路径的同名变量、多变量声明、带属性包装器的声明、普通闭包内部、条件编译块、工厂、隐式 .init 和自定义子类构造。不处理 Storyboard、XIB 或属性 setter 溯源。
+- 对上述立即执行的 lazy 闭包，只处理直接声明并在末尾显式返回的同一个 let 常量。圈选定位到内部 label 的构造行，结构键含外层属性名。带捕获列表、返回其他对象或闭包内的可变变量会被跳过。
+- 只在完整导入 UIKit 的文件启用。局部导入、私有辅助函数重名及 @inlinable 等不允许引用私有函数的上下文保留原代码。SwiftSyntax 没有完整的跨模块类型解析，遇到跨文件复杂重载仍需以 Xcode 编译为准。
 - 仅在虚拟文件中包装构造调用，返回原实例，不重复求值，不修改 accessibilityIdentifier。已有业务 ID 优先。Swift 结构键包含相对路径、所属声明、变量名和控件类型。手机仅接收其摘要和 site。
 - 仅在 iOS 17 及以上主线程绑定。精确位置指向变量名，按安装索引、结构键、原文件摘要和 UTF-8 列核验。多次创建的可见实例标为歧义。唯一创建锚点仍须手动确认复拍。
+
+创建或重复实例票据必须携带 site。重复实例不能生成匹配证明。创建票据需要同时核对原安装和本轮安装的索引，并手动确认。原索引已清理时需要重新圈选。普通旧票据保持兼容。
+
+## 查看 Swift 和 OC 的覆盖率
+
+打开任一创建实验后，生成编译映射时会向标准错误输出报告路径。构建缓存根目录的 `creation-coverage.json` 保存最近一次实验映射结果，包含构建 ID、相对路径、静态插桩点数和跳过原因，不保存业务源码或编译参数。
+
+- `coveredFiles / totalFiles` 统计已开启语言中，至少有一个创建插桩点的文件数与已登记宿主源码文件数之比。分母包含没有 UIKit 控件的文件。`anchors` 是静态插桩点数，运行时可能因类型检查或业务 ID 优先而不采用。
+- `outcome` 为 `complete` 表示映射阶段结束，后续编译、安装和运行另行验证。`failed` 时数字可能不完整。`unregistered` 或 `noSourceRoot` 表示缺少宿主登记或源码根目录。
+- `skipped` 分文件和全局汇总诊断次数。缺少工具或参数时检查 `missingSwiftParser`、`missingArguments`、`clangError`。Swift 解析与兼容性问题见 `syntaxError`、`noFullUIKitImport`、`helperConflict`、`shadowedType`、`unsupportedContext`。重复声明见 `duplicateName`。无法确认的 OC 类型、宏或过短语句见 `unverifiedViewType`、`macroOrContext`、`shortStatement`。无已支持构造且无具体诊断时标记为 `noSupportedCreation`。
+- 混编测试中 3 个文件有 2 个生成映射，共 7 个插桩点，未提供参数的第三个文件标记为 `missingArguments`。
 
 ## 验证
 
@@ -54,6 +70,6 @@ python3 Tests/verify_sites.py
 python3 -m unittest discover -s Tests -v
 ```
 
-Linux 使用 Swift 6.0.3、SwiftParser、SwiftSyntax、libclang 19 和 Python clang 19.1.7。新增 3 项测试通过。VFS 测试使用真实 Swift 编译器和项目绑定代码，模拟已登记源码范围，以测试模块替代 UIKit 和 Objective-C 关联存储。原 SwiftUI 样例通过，Linux 上用本地启动脚本将 xcrun 的 Swift 编译器查找和调用转给 swiftc。全量 294 项中 293 项通过，test_market.MarketTests.test_real_target_membership 因缺少 /usr/bin/plutil 报错。
+Linux 使用 Swift 6.0.3、SwiftParser、SwiftSyntax、libclang 19 和 Python clang 19.1.7。5 项 Swift 创建定位测试和 13 项 OC 创建定位测试通过。VFS 测试使用真实 Swift 编译器和项目绑定代码，模拟已登记源码范围，以测试模块替代 UIKit 和 Objective-C 关联存储。原 SwiftUI 样例通过，Linux 上用本地启动脚本将 xcrun 的 Swift 编译器查找和调用转给 swiftc。全量 298 项中 297 项通过，test_market.MarketTests.test_real_target_membership 因缺少 /usr/bin/plutil 报错。
 
 Market 和 Bookshelf 的 check-device-build 在 Linux 缺少 xcodebuild 时停止。仍需在 Mac 上验证 Xcode、真实 UIKit、Swift 绑定符号链接及真机运行。建议分别圈选上述两个控件，设置业务 ID 后复测，再移动源码行和重复创建同一控件，核对过期位置、实例歧义和手动复拍。

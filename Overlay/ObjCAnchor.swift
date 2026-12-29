@@ -44,6 +44,7 @@ public func loopLabBindCreation(_ ptr: UnsafeRawPointer?, _ text: UnsafePointer<
         let site = String(cString: text), key = String(cString: identity)
         guard site.range(of: #"\A[0-9a-f]{16}\z"#, options: .regularExpression) != nil,
               key.range(of: #"\Allobjc\.[a-p]{20}\z"#, options: .regularExpression) != nil else { return }
+        guard objc_getAssociatedObject(view, &creationKey) == nil else { return }
         objc_setAssociatedObject(view, &creationKey, LLBinding(site, key),
                                  .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
@@ -57,6 +58,7 @@ public func loopLabSwiftCreation(_ object: AnyObject, _ site: String, _ key: Str
         guard let view = object as? UIView,
               site.range(of: #"\A[0-9a-f]{16}\z"#, options: .regularExpression) != nil,
               key.range(of: #"\Allswift\.[a-p]{20}\z"#, options: .regularExpression) != nil else { return }
+        guard objc_getAssociatedObject(view, &creationKey) == nil else { return }
         objc_setAssociatedObject(view, &creationKey, LLBinding(site, key),
                                  .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
