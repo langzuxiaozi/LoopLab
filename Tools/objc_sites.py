@@ -33,7 +33,7 @@ def _replacement(match, site):
     return call.ljust(width) + b";"
 
 
-def write_header(root, entries, digest):
+def write_header(root, entries, digest, creation_definitions=None):
     """真正的赋值和绑定在预处理器展开时生成，依赖扫描看到的 .m 文件偏移保持原样。"""
     header = root / "LoopLabObjCSites.h"
     if header.resolve() != header:
@@ -59,12 +59,23 @@ def write_header(root, entries, digest):
                    b"(v).accessibilityIdentifier = (value); "
                    b"LoopLabBindView(LOOPLAB_OBJC_VIEW_PTR(v), (site)); } while (0)\n")
     for site, entry in entries.items():
-        if entry.get("language") != "objc":
+        if entry.get("language") != "objc" or entry.get("objcAnchor") == "creation":
             continue
         if not re.fullmatch(r"[0-9a-f]{16}", site):
             raise Problem("Objective-C 定位索引格式无效")
         content.extend(b"#define " + _macro(site) + b'(v, value) LOOPLAB_OBJC_SET_AND_BIND((v), (value), "'
                        + site.encode("ascii") + b'")\n')
+    if creation_definitions:
+        content.extend(b"""#ifdef __cplusplus
+#define LOOPLAB_OBJC_CREATION_SYMBOL __asm__("_LoopLabBindCreation")
+#else
+#define LOOPLAB_OBJC_CREATION_SYMBOL
+#endif
+""")
+    for site, definition in sorted((creation_definitions or {}).items()):
+        if entries.get(site, {}).get("objcAnchor") != "creation":
+            raise Problem("OC 创建宏与索引不符")
+        content.extend(definition)
     content.extend(b"#endif\n")
     # 宏实现变化也必须使 Xcode 重新编译。相同输入复用头文件，避免只因时间戳变化失去缓存。
     digest.update(b"objc-header\0" + hashlib.sha256(content).digest())
@@ -107,13 +118,29 @@ def transform(path, raw):
     return (bytes(mapped) if mapped is not None else raw), entries
 
 
-def maps(folder, files, out, entries, mapping, digest):
+def maps(folder, files, out, entries, mapping, digest, *, ast_arguments=None, creation_definitions=None):
     count = 0
     for path in sorted(files):
         if path.suffix != ".m":
             continue
         raw = files[path].encode()
         content, index = transform(path, raw)
+        if ast_arguments is not None and str(path) in ast_arguments:
+            import objc_creation
+            changed, creations, definitions = objc_creation.transform(
+                path, raw, folder / path, ast_arguments[str(path)])
+            # 两种等长变换只允许落在互不重叠的源码字节上。
+            merged = bytearray(content)
+            for i, (old, new) in enumerate(zip(raw, changed)):
+                if old != new:
+                    if content[i] != old:
+                        raise Problem("OC 创建标记与显式标记重叠")
+                    merged[i] = new
+            if index.keys() & creations.keys() or creation_definitions is None:
+                raise Problem("OC 创建索引配置无效")
+            content = bytes(merged)
+            index.update(creations)
+            creation_definitions.update(definitions)
         if not index:
             continue
         source, copy = folder / path, out / path

@@ -1,0 +1,164 @@
+"""实验性 OC 创建定位器：由 libclang 证明局部声明，不猜测任意表达式。
+仅显式启用；未能解析 TU 时拒绝注入。原业务文件、AX 标识不变。
+"""
+from bisect import bisect_left
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+from common import Problem
+
+# 第一版刻意只处理独立、单行、直接 new 或 alloc/init 声明。语法完整合法
+# 由 AST 进一步验证；正则只负责限制重写范围，不替代语义分析。
+_SAFE = re.compile(rb'(?P<type>[A-Za-z_]\w*)[ \t]*\*[ \t]*(?P<name>[A-Za-z_]\w*)[ \t]*=[ \t]*(?:\[(?P<new>[A-Za-z_]\w*)[ \t]+new\]|\[\[(?P<alloc>[A-Za-z_]\w*)[ \t]+alloc\][ \t]+init\])[ \t]*;')
+_ID = str.maketrans("0123456789abcdef", "abcdefghijklmnop")
+
+
+def _digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def configured():
+    """本机可选的真实 TU 参数清单；不执行编译命令，不读取其他工程。"""
+    path = os.environ.get("LOOPLAB_OBJC_AST_ARGUMENTS")
+    if not path:
+        return None
+    try:
+        data = json.loads(Path(path).read_text("utf-8"))
+    except (OSError, ValueError) as error:
+        raise Problem("无法读取 OC AST 参数清单") from error
+    if not isinstance(data, dict):
+        raise Problem("OC AST 参数清单必须是文件到参数数组的映射")
+    return data
+
+
+def _is_view(cursor, c):
+    declaration = cursor.type.get_pointee().get_declaration()
+    seen = set()
+    while declaration and declaration.kind == c.CursorKind.OBJC_INTERFACE_DECL:
+        name = declaration.spelling
+        if name == "UIView":
+            return True
+        if name in seen:
+            return False
+        seen.add(name)
+        definition = declaration.get_definition() or declaration
+        parents = [x.referenced for x in definition.get_children()
+                   if x.kind == c.CursorKind.OBJC_SUPER_CLASS_REF]
+        if len(parents) != 1:
+            return False
+        declaration = parents[0]
+    return False
+
+
+def _validate(arguments):
+    # 限定解析所需选项，避免将源文件、响应文件、插件或输出参数交给驱动程序。
+    if not isinstance(arguments, list) or not all(
+            isinstance(a, str) and a and not a.startswith("@") and "\0" not in a for a in arguments):
+        raise Problem("OC AST 参数无效")
+    options = iter(arguments)
+    for arg in options:
+        if arg in ("-x", "-target", "-arch", "-isysroot", "-I", "-F", "-D", "-U",
+                   "-isystem", "-iquote", "-iframework", "-include", "-include-pch", "-imacros"):
+            value = next(options, "")
+            if value and not value.startswith("-") and (arg != "-x" or value == "objective-c"):
+                continue
+        elif arg in ("-fobjc-arc", "-fno-objc-arc", "-fobjc-weak", "-fblocks", "-fmodules",
+                     "-fobjc-exceptions", "-fexceptions", "-fno-modules", "-nostdinc"):
+            continue
+        elif arg.startswith(("-I", "-F", "-D", "-U", "--target=", "-std=", "-fobjc-runtime=",
+                             "-fmodule-map-file=", "-fmodules-cache-path=", "-miphoneos-version-min=")):
+            continue
+        raise Problem("OC AST 参数含不允许或不完整的选项")
+
+
+def declarations(path, raw, filename, arguments):
+    """返回安全创建语句的字节范围和原始源码锚点。跨作用域同名时不猜测。"""
+    try:
+        from clang import cindex as c
+    except ImportError as error:
+        raise Problem("OC AST 实验需要与 libclang 匹配的 Python clang bindings") from error
+    library = os.environ.get("LOOPLAB_LIBCLANG")
+    if library and not c.Config.loaded:
+        c.Config.set_library_file(library)
+    _validate(arguments)
+    filename = str(Path(filename).resolve())
+    try:
+        index = c.Index.create()
+        tu = index.parse(filename, args=arguments, unsaved_files=[(filename, raw)],
+                         options=c.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
+    except Exception as error:
+        raise Problem("OC AST 无法解析当前文件") from error
+    if any(d.severity >= c.Diagnostic.Error for d in tu.diagnostics):
+        raise Problem("OC AST 缺少正确的编译上下文，拒绝注入")
+    # 原始文本看似直接调用时，选择子、类型或变量也可能是宏。
+    macros = sorted(node.location.offset for node in tu.cursor.get_children()
+                    if node.kind == c.CursorKind.MACRO_INSTANTIATION and node.location.file
+                    and node.location.file.name == filename)
+    macros.append(len(raw))
+    locals_seen = Counter()
+    proposed = []
+    digest = _digest(raw)
+
+    def visit(cursor, parent=None, owner=None):
+        kind = cursor.kind
+        if kind in (c.CursorKind.OBJC_INSTANCE_METHOD_DECL, c.CursorKind.OBJC_CLASS_METHOD_DECL):
+            owner = cursor.get_usr()
+        if owner and kind == c.CursorKind.VAR_DECL:
+            locals_seen[owner, cursor.spelling] += 1
+        if kind == c.CursorKind.DECL_STMT and parent == c.CursorKind.COMPOUND_STMT and owner:
+            children = list(cursor.get_children())
+            if len(children) == 1 and children[0].kind == c.CursorKind.VAR_DECL:
+                var = children[0]
+                extent = cursor.extent
+                if (extent.start.file and extent.end.file and
+                        extent.start.file.name == filename == extent.end.file.name):
+                    begin, end = extent.start.offset, extent.end.offset
+                    statement = raw[begin:end]
+                    match = _SAFE.fullmatch(statement)
+                    prefix = raw[raw.rfind(b"\n", 0, begin)+1:begin]
+                    # 仅独立局部声明：不转移宏、条件表达式、复合声明、属性访问或多行语句。
+                    if (match and not prefix.strip() and macros[bisect_left(macros, begin)] >= end and
+                            var.spelling.encode() == match["name"] and
+                            match["type"] == (match["new"] or match["alloc"]) and _is_view(var, c)):
+                        variable = match["name"].decode()
+                        stable = _digest(f"{path}/{owner}/{variable}".encode())[:20].translate(_ID)
+                        site = _digest(f"objc-creation/{path}/{digest}/{begin}".encode())[:16]
+                        token_offset = begin + match.start("name")
+                        name = "llobjc." + stable
+                        macro = ("LLC_" + site).encode()
+                        if len(macro) + 1 <= end - begin:
+                            entry = dict(file=str(path), line=raw.count(b"\n", 0, token_offset)+1,
+                                         column=token_offset-raw.rfind(b"\n", 0, token_offset),
+                                         sha256=digest, parts=[name], language="objc",
+                                         objcAnchor="creation", token=variable)
+                            proposed.append((owner, (begin, end, site, entry, statement, name, macro)))
+        # 剔除系统头文件的巨大 AST，保留主文件层级和翻译单元。
+        for child in cursor.get_children():
+            if child.location.file and child.location.file.name == filename:
+                visit(child, kind, owner)
+
+    visit(tu.cursor)
+    return [row for owner, row in proposed if locals_seen[owner, row[3]["token"]] == 1]
+
+
+def transform(path, raw, filename, arguments):
+    """等长替换，声明和原右值仍在原作用域执行，仅附加一次绑定。"""
+    mapped = bytearray(raw)
+    entries = {}
+    definitions = {}
+    for begin, end, site, entry, statement, name, macro in declarations(path, raw, filename, arguments):
+        if site in entries:
+            raise Problem("OC 创建位置冲突")
+        mapped[begin:end] = macro.ljust(end-begin-1) + b";"
+        entries[site] = entry
+        # 宏展开原始声明，并在同一个作用域追加函数调用；不能用 do/while 隐藏变量。
+        var = entry["token"].encode()
+        definitions[site] = (b"#define " + macro + b" " + statement +
+            b" extern void LoopLabBindCreation(const void *, const char *, const char *) LOOPLAB_OBJC_CREATION_SYMBOL; " +
+            b"LoopLabBindCreation(LOOPLAB_OBJC_VIEW_PTR(" + var + b'), "' + site.encode() + b'", "' +
+            name.encode() + b'")\n')
+    return bytes(mapped), entries, definitions

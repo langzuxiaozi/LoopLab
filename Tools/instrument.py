@@ -216,7 +216,13 @@ def swift_flags(config, settings, root, build):
         inputs_digest.update(str(original).encode() + b"\0")
         inputs_digest.update(hashlib.sha256(content).digest())
     import objc_sites
-    objc = selected is not None and objc_sites.maps(folder, selected, out, entries, mapping, inputs_digest)
+    # 实验性 AST 仅显式启用，保持原构建的默认行为和依赖不变。
+    import objc_creation
+    ast_arguments = objc_creation.configured() if selected is not None else None
+    creation_definitions = {}
+    objc = selected is not None and objc_sites.maps(folder, selected, out, entries, mapping, inputs_digest,
+                                                    ast_arguments=ast_arguments,
+                                                    creation_definitions=creation_definitions)
     if not entries:
         return []
     if not valid_id(build):
@@ -228,7 +234,10 @@ def swift_flags(config, settings, root, build):
     save(overlay,{"version":0,"use-external-names":False,"roots":mapping})
     scope = settings["LOOPLAB_SCOPE"]
     # 无安全可替换的 Objective-C 语句时不创建或加载宏头文件，也不改动 Clang 参数。
-    header = objc_sites.write_header(root, entries, inputs_digest) if objc else None
+    if creation_definitions:
+        header = objc_sites.write_header(root, entries, inputs_digest, creation_definitions)
+    else:
+        header = objc_sites.write_header(root, entries, inputs_digest) if objc else None
     # 编译条件仅作为所选 App 的输入标记，无需给工程增加文件或清理整个 DerivedData。
     # 它与安装 UUID 无关。同一映射的重复安装仍能命中缓存，其他 Target 保留原参数。
     fingerprint = "LOOPLAB_VFS_" + inputs_digest.hexdigest()

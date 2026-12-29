@@ -32,7 +32,7 @@ def verified_site(index, site, identifier):
     if "version" not in index:
         entry = index.get(site)
         # 旧格式只记录显式标识，不能把缺少版本和结构键的缓存当成新构造词证据。
-        return entry if isinstance(entry, dict) and "constructor" not in entry else None
+        return entry if isinstance(entry, dict) and "constructor" not in entry and "objcAnchor" not in entry else None
     entries = index.get("sites")
     if type(index["version"]) is not int or index["version"] != 2 or not isinstance(entries, dict):
         return None
@@ -41,6 +41,14 @@ def verified_site(index, site, identifier):
     if (not isinstance(identifier, str) or not isinstance(parts, list) or len(parts) not in (1, 2)
             or not all(isinstance(p, str) for p in parts) or not parts[0]):
         return None
+    if "objcAnchor" in entry:
+        if (entry.get("objcAnchor") != "creation" or entry.get("language") != "objc"
+                or "constructor" in entry or "row" in entry
+                or len(parts) != 1 or not re.fullmatch(r"llobjc\.[a-p]{20}", parts[0])
+                or not isinstance(entry.get("token"), str)
+                or not re.fullmatch(r"[A-Za-z_]\w*", entry["token"], re.ASCII)):
+            return None
+        return entry if identifier == parts[0] else None
     if entry.get("language") == "objc" and len(parts) == 2:
         # 模板标记必须有实际实例后缀，模板前缀自身不能作为商品身份。
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}",identifier[len(parts[0]):]):
@@ -92,7 +100,8 @@ def _exact(root, tickets, files, sources):
             file, line, column = (entry.get(k) for k in ("file", "line", "column"))
             if (isinstance(file, str) and file in files and files[file].suffix == (".m" if entry.get("language") == "objc" else ".swift") and type(line) is int and line >= 1
                     and type(column) is int and column >= 1):
-                requested[file].append((key, line, column, entry.get("sha256"), entry.get("constructor")))
+                requested[file].append((key, line, column, entry.get("sha256"), entry.get("constructor"),
+                                        entry.get("token") if entry.get("objcAnchor") == "creation" else None))
 
     result = {}
     for file, records in requested.items():
@@ -100,21 +109,21 @@ def _exact(root, tickets, files, sources):
         raw = sources[files[file]].encode("utf-8")
         digest = hashlib.sha256(raw).hexdigest()
         lines = defaultdict(list)
-        for key, line, column, expected, constructor in records:
+        for key, line, column, expected, constructor, creation in records:
             if digest == expected:
-                lines[line].append((key, column, constructor))
+                lines[line].append((key, column, constructor, creation))
         if not lines:
             continue
         for number, content in enumerate(io.BytesIO(raw), 1):
-            for key, column, constructor in lines.pop(number, []):
+            for key, column, constructor, creation in lines.pop(number, []):
                 # Swift 的列号从 1 开始且按 UTF-8 字节计数。不能把中文前缀按字符数换算。
-                word = (constructor or "accessibilityIdentifier").encode()
+                word = (creation or constructor or "accessibilityIdentifier").encode()
                 # 摘要确认文件版本，边界确认这是整个词，避免旧列误落在 TextField 的 Text。
                 position = column - 1
                 if (content.startswith(word, position)
                         and not re.match(rb"[a-zA-Z0-9_]", content[position + len(word):position + len(word) + 1])):
                     result[key] = dict(file=file, line=number, column=column, kind="exact",
-                                       match="constructor" if constructor else "site")
+                                       match="creation" if creation else ("constructor" if constructor else "site"))
             if not lines:
                 break
     return result
@@ -259,7 +268,7 @@ def locate(root, tickets, sources):
                 location = dict(elementIndex=index, **exact[key])
                 # 某个声明准确并不代表可确定其可见实例。统一沿用手机的歧义标记，
                 # 仍返回已核实的模板位置供人工判断，避免工作台误报已经定位具体行。
-                if element.get("role") == "SwiftUI · 重复实例":
+                if element.get("role") in ("SwiftUI · 重复实例", "UIKit · 重复实例"):
                     location["kind"] = "ambiguous"
                 locations[key[0]].append(location)
             else:

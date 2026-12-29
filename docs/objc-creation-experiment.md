@@ -1,0 +1,55 @@
+# Objective-C 无业务 ID 创建定位（实验）
+
+本文档与代码是实验分支，不是正式版本。默认关闭 AST 注入，不改变日常构建的参数清单；启用后只处理显式列出的宿主 App .m 文件。
+
+## 已实现
+
+- 使用 libclang AST 确认独立的单变量局部 UIView 子类声明，第一版仅接收直接的单行 `[Class new]` 和 `[[Class alloc] init]`。保留原声明和求值，宏展开在原作用域追加绑定。复杂表达式、多声明、宏、同方法内同名局部声明和不支持的构造方式保守跳过。
+- Clang VFS 替身文件长度、换行和其他源码偏移保持不变，原始源码 SHA256 不变。
+- 不向 UIView 设置 accessibilityIdentifier。已有业务 ID 优先；否则通过关联对象存储安装内 site 和独立结构键（相对路径、OC 方法 USR、变量名）。
+- Mac 对安装索引、新类型、标识及当前文件摘要逐项校验；重复实例以 ambiguous 返回。创建键只证明声明，跨安装复拍必须手动确认；没有业务实例身份时不宣称已找到唯一实例。
+- 默认未提供清单时，不调用 libclang，也不要求安装 Python clang 包。
+
+## 本地验证
+
+基线为 `a42c8cefb72af642dde22d261945d4ef212df671`。原始 ZIP 为 17,849 字节，SHA-256 为 `b0669d1f335fb347fd92c18b257bd1760549a4fec945cf56411cc9254d4496a6`。在干净的实验分支通过 `git apply --check --whitespace=error` 后应用。
+
+本次补充检查宏展开记录和方法内所有同名局部变量，限制可传给 libclang 的解析选项，并区分真实业务 ID 与创建角色。即使业务 ID 恰好符合内部键格式，也不应触发手动复拍限制。重复实例不能提交手动匹配证明。未启用时保留原来的宏头内容。
+
+Linux、Python 3.12、libclang 19 下运行以下命令。
+
+```sh
+python -m unittest discover -s Tests -p test_objc_creation.py -v
+python -m unittest Tests.test_instrument Tests.test_locations
+python -m pip install --target /tmp/occlang clang==19.1.7
+export PYTHONPATH=/tmp/occlang LOOPLAB_LIBCLANG=/usr/lib/x86_64-linux-gnu/libclang-19.so.1
+python -m unittest discover -s Tests -v
+for name in Market Bookshelf; do
+    Tools/loop check-device-build --project "$PWD/$name/$name.xcworkspace" --scheme "$name" --target "$name" --source-root "$name"
+done
+```
+
+未加载 Python clang 包时 11 项实验测试跳过，19 项原有插桩与定位测试通过。加载后全量 291 项中 290 项通过，包括 11 项实验测试。唯一报错为 `test_market.MarketTests.test_real_target_membership` 缺少 `/usr/bin/plutil`，基线 280 项中也只有该项报错。VFS 与 imacros 测试使用真实 JSON 清单和 libclang，模拟宿主源码选择，检查实际 AST 中的两次绑定调用。ARC/MRC 验证使用最小 Objective-C 类型声明。
+
+两次样例构建均在调用 xcodebuild 时停止。Linux 未验证 Xcode、Swift/UIKit 编译链接、签名、安装或真机行为。
+
+## Mac 接入方式（待实机验证）
+
+实验入口由环境变量 `LOOPLAB_OBJC_AST_ARGUMENTS` 指向本机 JSON 文件。键是所选业务根目录下的 .m 相对路径，值是**针对当前目标真实翻译单元**的 libclang 解析参数数组（SDK、target、头文件、宏、ARC 等）；参数中不得包含编译器程序名、源文件路径、输出文件、插件、响应文件等。还可设置 `LOOPLAB_LIBCLANG` 指向与 Python bindings 匹配的 libclang.dylib。此清单需由本地实际 Xcode 编译参数整理，不能把示意参数直接用作生产工程。缺失文件条目保持旧定位方式，解析出错时停止实验构建。
+
+例如对于独立无依赖的测试 .m，参数形状为：
+```json
+{
+  "Example.m": ["-x", "objective-c", "-isysroot", "/absolute/SDK/path", "-target", "arm64-apple-ios17.0", "-fobjc-arc"]
+}
+```
+
+传入真实参数后运行现有构建入口 `Tools/loop check-device-build`，先验证 Bookshelf/Market，再使用独立开发副本测试真机。必须验证：
+1. 未赋 AX ID 的 UILabel 可圈选并获得创建位置；业务 AX ID、文案和布局不变。
+2. 原始源码摘要一致，增量构建加入/删除注释后旧 site 不被当成精确位置，当前安装索引正确更新。
+3. 同一声明重复渲染时返回多实例歧义；人工核对前不得自动复拍验收。
+4. 保留 PCH、dependency scanning、Build Settings、ARC/MRC 和其他 Target 的配置；真机安装前核对链接符号及签名。
+
+## 后续
+
+自动提取 Xcode 实际编译参数以及 Swift/UIKit 真机构建是下一道门槛，本分支不声称完成它们。属性 setter 溯源、跨实例业务 ID、factory/多行/属性声明/XIB 等尚未实现；待最小闭环真实验证后再扩展。

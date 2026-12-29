@@ -106,6 +106,7 @@ struct LoopCapture {
         // 同一个显式 ID 也可能被多张卡片复用。统计整页而非选框中的前六名，
         // 防止复拍时恰好只剩一个可见实例，或通过相同标识的原生节点绕过歧义检查。
         for i in elements.indices where counts[elements[i].identifier, default: 0] > 1 {
+            if elements[i].role == LLElement.repeatedUIKitRole { continue }
             elements[i].role = Element.repeatedRole
             elements[i].description = Element.repeatedRole
         }
@@ -194,7 +195,7 @@ struct LoopCapture {
         // 用户键入的内容可能并未标记 textContentType，因此文本编辑器整体遮蔽。
         // 其他控件只采用可访问性名称与角色，从不读取 textField.text 或 accessibilityValue。
         func inspect(_ object: NSObject, rect: CGRect, id: String?, label: String?, mask: Bool,
-                     site: String? = nil, location: String? = nil, inferred: Bool = false) {
+                     site: String? = nil, location: String? = nil, inferred: Bool = false, creationAnchor: Bool = false) {
             guard rect.minX.isFinite, rect.minY.isFinite, rect.maxX.isFinite, rect.maxY.isFinite else { return }
             let visible = rect.intersection(clip)
             guard !visible.isNull, !visible.isEmpty else { return }
@@ -231,7 +232,9 @@ struct LoopCapture {
             if inferred, let kind = identifier.split(separator: ".").dropFirst().first {
                 role = row == nil ? "SwiftUI · \(kind)（无标识）" : "SwiftUI · \(kind)（动态行）"
             }
-            let text = "\(role) id=\(identifier.prefix(80)) label=\(name.prefix(80))"
+            if creationAnchor { role = LLElement.creationPrefix + role }
+            let text = creationAnchor ? "\(role) label=\(name.prefix(80))" :
+                "\(role) id=\(identifier.prefix(80)) label=\(name.prefix(80))"
             candidates.append(Element(rect: visible, description: text, identifier: identifier,
                                       label: String(name.unicodeScalars.prefix(120)), role: String(role.prefix(80)),
                                       site: site, location: location, inferred: inferred, row: row))
@@ -269,12 +272,14 @@ struct LoopCapture {
                 // 只有独立无障碍元素才读取 label，避免父容器将敏感子节点拼接成一个标题。
                 #if LOOPLAB_TARGET_SCOPE
                 let binding = redacted ? nil : loopLabSite(view)
+                let creation = redacted ? nil : loopLabCreation(view)
                 #else
                 let binding: String? = nil
+                let creation: (site: String, identifier: String)? = nil
                 #endif
-                inspect(view, rect: rect, id: view.accessibilityIdentifier,
+                inspect(view, rect: rect, id: creation?.identifier ?? view.accessibilityIdentifier,
                         label: redacted ? nil : (view as? UILabel)?.text ?? (view.isAccessibilityElement ? view.accessibilityLabel : nil),
-                        mask: redacted, site: binding)
+                        mask: redacted, site: binding ?? creation?.site, creationAnchor: creation != nil)
                 if redacted { continue }
                 for child in view.subviews {
                     if !enqueue(child) { return nil }
@@ -336,7 +341,13 @@ struct LoopCapture {
             repeated[e.identifier, default: 0] += 1
         }
         for i in clean.indices where (repeated[clean[i].identifier] ?? 0) > 1 && clean[i].location == nil {
-            clean[i].site = nil
+            if clean[i].role.hasPrefix(LLElement.creationPrefix) {
+                // 源码模板可以定位，但不能把重复实例误当作同一控件。
+                clean[i].role = LLElement.repeatedUIKitRole
+                clean[i].description = LLElement.repeatedUIKitRole
+            } else {
+                clean[i].site = nil
+            }
         }
         #endif
         resolveRows(&clean)
@@ -383,12 +394,14 @@ struct LoopCapture {
     /// 验收证明也复用该结果，不能由视图遍历顺序决定同名控件的源码位置。
     func reidentified(_ ticket: LLTicket) -> Element? {
         guard let primary = ticket.elements?.first, !primary.identifier.isEmpty, ticket.rect.count == 4 else { return nil }
-        guard primary.role != Element.repeatedRole else { return nil }
+        guard primary.role != Element.repeatedRole, primary.role != LLElement.repeatedUIKitRole else { return nil }
         let r = ticket.rect
         let area = CGRect(x: r[0] * image.size.width, y: r[1] * image.size.height,
                           width: r[2] * image.size.width, height: r[3] * image.size.height)
         return ranked(around: area).first {
-            $0.role != Element.repeatedRole && $0.identifier == primary.identifier && (primary.site == nil || $0.site != nil)
+            $0.role != Element.repeatedRole && $0.role != LLElement.repeatedUIKitRole && $0.identifier == primary.identifier &&
+            $0.role.hasPrefix(LLElement.creationPrefix) == primary.role.hasPrefix(LLElement.creationPrefix) &&
+            (primary.site == nil || $0.site != nil)
         }
     }
 
@@ -469,6 +482,11 @@ struct LoopCapture {
         }
         if let primary = ticket.elements?.first, !primary.identifier.isEmpty, reidentified(ticket) == nil {
             return Assessment(problem: "没有在原选区找到相同的控件或列表实例。")
+        }
+        // 创建键仅证明声明，不证明动态行或页面生命周期身份。实验版要求本人明确确认复拍。
+        if ticket.elements?.first?.role.hasPrefix(LLElement.creationPrefix) == true {
+            return Assessment(problem: "OC 创建标记只证明控件声明，请核对是否为原来的实例后手动确认复拍。",
+                              reflow: layout, manualOnly: true)
         }
         let w = 48, h = 80
         // 对齐变化前后的段落底部。只平移下方的采样网格，不拉伸原图，也不改动实际保存的 PNG。

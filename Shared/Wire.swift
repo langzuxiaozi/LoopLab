@@ -3,6 +3,8 @@ import Foundation
 /// 仅保存已脱敏、与最终选区相交的语义元素。site 是不含路径的构建内索引键，
 /// 具体文件和行列由 Mac 对照该安装的索引与本轮源码摘要自行确定。
 struct LLElement: Codable {
+    static let creationPrefix = "UIKit · 创建 · "
+    static let repeatedUIKitRole = "UIKit · 重复实例"
     let identifier: String
     let label: String
     let role: String
@@ -189,6 +191,9 @@ extension LLTicket {
         let identifier = element.identifier
         // 无标识控件的内部键只供跨构建匹配。界面保留角色和重复实例提示，
         // 不将临时生成的哈希暴露给用户或误当作业务 ID。
+        if element.role.hasPrefix(LLElement.creationPrefix) || element.role == LLElement.repeatedUIKitRole {
+            return element.role
+        }
         if identifier.hasPrefix("ll6.") {
             if element.role != "SwiftUI", !element.role.isEmpty { return element.role }
             let kind = identifier.split(separator: ".").dropFirst().first

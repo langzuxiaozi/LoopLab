@@ -64,10 +64,18 @@ def confirm_frame(target, item, last):
         verified["restoredLayers"] = proof["restoredLayers"]
     if primary.get("identifier") and proof.get("identifier") != primary["identifier"]:
         return False
+    if primary.get("role") == "UIKit · 重复实例":
+        return False
     if primary.get("site"):
         from source_locations import installation_index, verified_site
         site = proof.get("site")
-        if verified_site(installation_index(target.root,build), site, primary["identifier"]) is None:
+        entry = verified_site(installation_index(target.root,build), site, primary["identifier"])
+        if entry is None:
+            return False
+        creation = entry.get("objcAnchor") == "creation"
+        if creation and not proof.get("manual"):
+            return False
+        if primary.get("role", "").startswith("UIKit · 创建 · ") and not creation:
             return False
         verified.update(identifier=primary["identifier"],site=site)
     item["matched"] = verified
