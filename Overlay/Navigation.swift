@@ -98,6 +98,8 @@ final class LoopNavigation {
               let top = nav.topViewController, nav.visibleViewController === top,
               top.presentedViewController == nil, top.transitionCoordinator == nil,
               let view = top.viewIfLoaded, LoopPosition.visible(view, in: window) else { return nil }
+        // compactMap 会丢掉未登记的中间页。必须再核对总层数，否则「列表、登录、详情」
+        // 会被误读成已经批准的「列表、详情」，恢复流程可能继续在错误的栈上推入页面。
         let actual = nav.viewControllers.compactMap(registered)
         return actual.count == nav.viewControllers.count ? actual : nil
     }
@@ -181,11 +183,15 @@ final class LoopNavigation {
             return true
         }
         guard let actual = Self.shown(nav, in: window) else { return true }
+        // 路径前缀验证每一层的类型，expectedDepth 则检查上次 push 的实际效果。
+        // 若宿主自行退回了一层，剩下的路径仍是合法前缀，但继续 push 会重复打开页面。
         guard path.starts(with: actual), expectedDepth == nil || expectedDepth == actual.count else {
             stop()
             return false
         }
         if path == actual {
+            // 宿主自己恢复到目标页也能得到相同路径。只有从根开始逐层推入，
+            // 才能给 Mac 提供本次启动完整执行了自动导航的证据。
             if pushed == path.count - 1 { restoredLayers = pushed }
             stop()
             return false

@@ -82,6 +82,8 @@ def apply_edits(project, before, after, archive, mixed=False, config=None):
         patch.extend(difflib.unified_diff(before[name].splitlines(True), after[name].splitlines(True),
                                            "a/" + str(name), "b/" + str(name)))
     save_bytes(archive / "changes.diff", "".join(patch).encode())
+    # 保存备份时用户仍可能在 Xcode 中编辑，替换前要缩短最后一次核对与写入的间隔。
+    # 原子性只覆盖一个文件。若写第二个文件时失败，第一个可能已生效，需按备份核对。
     for name in changed:
         dst = project / name
         if dst.resolve() != dst or not dst.is_file() or dst.read_bytes() != before[name].encode():
@@ -109,6 +111,8 @@ def resolve(target, batch, check_stop=None):
         images += [target.local / (uid + suffix) for suffix in (".crop.png", ".png")]
     mixed = source_scope.enabled(target.c, "mixed")
     before = project_sources(target.c)
+    # CLI 为整批启动一个进程，只能按批选择沙盒。混合批次里仍要由 validate_answers
+    # 逐条检查，防止把提问当成修复，并在写回前核对整批是否确有差异。
     writable = any(x["kind"] == "fix" for x in inputs)
     binary = shutil.which("codex")
     if not binary:

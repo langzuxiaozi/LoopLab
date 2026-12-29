@@ -29,6 +29,8 @@ def confirm_frame(target, item, last):
     ticket = item["ticket"]
     primary = (ticket.get("elements") or [{}])[0]
     role = primary.get("role", "")
+    # 列表中的几个价格标签可以来自同一条创建语句。即使人工拍下了新图，
+    # 声明仍无法区分商品。先拒绝这种歧义和缺少 site 的创建标注，再处理旧版兼容。
     if role == "UIKit · 重复实例":
         return False
     if _creation_role(role) and not primary.get("site"):
@@ -75,6 +77,8 @@ def confirm_frame(target, item, last):
         return False
     if primary.get("site"):
         from source_locations import installation_index, verified_site, is_creation
+        # 仅在文件开头加一行，位置键 site 就可能改变。用同一个 identifier 分别查
+        # 两次安装中各自的 site，才能判断创建标注前后是否仍指向相同结构的声明。
         site = proof.get("site")
         entry = verified_site(installation_index(target.root,build), site, primary["identifier"])
         if entry is None:
@@ -162,6 +166,8 @@ def decide(item, action, number, comment=""):
             or report["state"] not in ("review", "answered") or not report["rounds"]
             or report["rounds"][-1]["number"] != number):
         raise Problem("当前条目或轮次已经变化，请刷新后再验收")
+    # 退回只给这条标注追加待处理意见，保留首轮答复与代码。此时还没有下一轮结果，
+    # 若提前向 rounds 写一条占位记录，分批时按历史长度计算的轮号就会多加一次。
     if action == "accept":
         report.update(state="accepted", message="已由用户验收")
     elif action == "return" and valid_text(comment, 2000):
@@ -358,6 +364,8 @@ class Queue:
         active = t.confirm_boot()
         if not active:
             raise Problem("当前设备运行的副本与项目不符，请从所选项目重新安装")
+        # 原始标注属于圈选时的安装，覆盖安装后仍可继续查看，所以下面按历史回执收件。
+        # 要从 waiting 进入 review，则必须把本轮修复的安装号与当前启动回执 active 对上。
         drafts = set()
         for path in t.local.glob("*.json"):
             uid = path.stem
@@ -407,6 +415,8 @@ class Queue:
                             item["returnedAt"] = time.time()
                     except Problem:
                         continue
+        # 文件遍历顺序没有业务含义。等所有草稿和复拍都检查完，再判断整组能否领取、
+        # 当前页能否离开，避免扫描第一张图时就决定重启 App。
         self._admit_submissions(drafts)
         recycle.sync(self)
         pages.advance(self, active["id"])

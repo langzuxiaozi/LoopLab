@@ -600,6 +600,8 @@ enum LoopClient {
         // 明确启用线程通知后，sync 也会调用当前用户已有的 Codex CLI。
         environment["PATH"] = commandPath(original: environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
                                           home: home, needsNode: ["run", "retry", "sync", "background"].contains(arguments.first ?? ""))
+        // 从终端启动工作台时也会继承终端的环境变量。先清掉旧值，再按本次操作填写，
+        // 否则同一条按钮指令可能因工作台的启动方式不同而带上另一份工程或会话信息。
         environment.removeValue(forKey: "LOOPLAB_SCOPE")
         environment.removeValue(forKey: "LOOPLAB_SESSION")
         if arguments.first == "release-session" || arguments == ["background", "start"] {
@@ -622,6 +624,8 @@ enum LoopClient {
         process.environment = environment
         try Task.checkCancellation()
         try process.run()
+        // 超时衡量一次调用经历了多久。使用系统运行时间，用户校准日历时间时
+        // 不会改变等待期限。循环中的 sleep 会让出执行器，也提供了响应取消的机会。
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         var lastStep: DiscoveryStep?
         do {

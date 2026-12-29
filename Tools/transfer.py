@@ -76,12 +76,16 @@ def pull(target, attempt, container, work):
         dst=target.local/name
         if dst.is_symlink() or dst.parent.resolve()!=dst.parent:
             raise Problem("本地附件目录不能使用链接")
+        # 同长度的文件也可能换了内容。清单摘要和本地文件状态都与上次一致时才免读。
+        # 若只是本地时间戳变了，重算摘要仍可省去一次设备传输。
         if dst.is_file() and dst.stat().st_size==meta["size"]:
             marker=[meta["sha256"],_stamp(dst)]
             if cached.get(name)==marker or digest(dst)==meta["sha256"]:
                 current[name]=marker
                 continue
         file=fetch("out/"+name,meta["size"])
+        # sync.json 自身可以原子替换，但清单和附件是分次复制的。手机若在两次复制间
+        # 更新了同名附件，就让下次同步重新取清单，避免混用两个时刻的数据。
         if file.stat().st_size!=meta["size"] or digest(file)!=meta["sha256"]:
             raise Problem("附件传输不完整，保留上一份同步结果")
         try:

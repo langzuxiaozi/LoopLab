@@ -142,6 +142,8 @@ final class Workspace: ObservableObject {
         // 同一版本最多进行一次读取。旧版本尚在读取时，新操作结束后的快照不能被跳过。
         guard readingSnapshot != sequence else { return }
         readingSnapshot = sequence
+        // MainActor 一次执行一段代码，遇到 await 时仍会让其他任务进入。
+        // 若新一轮读取已经开始，先前请求的 defer 只能清理自己留下的标记。
         defer { if readingSnapshot == sequence { readingSnapshot = nil } }
         do {
             let incoming = try await LoopClient.snapshot()
@@ -401,6 +403,8 @@ final class Workspace: ObservableObject {
         guard ready, !busy else { return }
         issue = nil
         activeCommand = label
+        // 两次递增分别隔开操作前、操作中、操作后的快照。第一次让旧目标的读取失效，
+        // 第二次让仅包含中间进度的读取失效。只在开始时递增，结束后的刷新可能被合并掉。
         refreshSequence += 1
         let expectedScope = snapshot.scope
         operation = Task { [weak self] in

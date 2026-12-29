@@ -3,6 +3,8 @@ import Foundation
 /// 仅保存已脱敏、与最终选区相交的语义元素。site 是不含路径的构建内索引键，
 /// 具体文件和行列由 Mac 对照该安装的索引与本轮源码摘要自行确定。
 struct LLElement: Codable {
+    // 创建锚点和业务 ID 都通过 identifier 传递。业务方也能取一个形似内部键的名字，
+    // 因此用采集时确定的 role 区分来源。这里的常量也要与 Tools/workflow.py 对齐。
     static let creationPrefix = "UIKit · 创建 · "
     static let repeatedUIKitRole = "UIKit · 重复实例"
     let identifier: String
@@ -20,6 +22,8 @@ struct LLTicket: Codable, Identifiable {
     let kind: String
     let created: Double
     var sent: Bool
+    // 这个安装号与原图一起保存。改完重装后，新包编号写进 LLRound.installID。
+    // 若用新编号覆盖这里，就会拿新包的源码索引解释旧图，退回时也无法复核原声明。
     let installID: String
     let screen: String
     let context: String
@@ -72,9 +76,13 @@ struct LLViewport: Codable, Equatable {
     /// 旧票据仍按完整几何复核；新票据一旦指定了锚点，不能用相同的像素偏移替代行身份。
     /// 使用方向明确的方法，避免修改 Equatable 导致收件箱把两张不同的快照当成相同数据。
     func matches(_ actual: LLViewport?) -> Bool {
+        // 调用方向是「圈选时保存的条件.matches(本次观察值)」。旧记录可以没有 stack，
+        // 但若圈选时已知道导航路径，就不能用碰巧相同的滚动位置补偿本次路径缺失。
         guard let actual, tab == actual.tab, scroll == actual.scroll,
               stack == nil || stack == actual.stack else { return false }
         if let anchor {
+            // 列表顶部插入一行后，整页偏移会变。同一条数据相对视口顶边的距离
+            // 仍可保持不变。Mac 端 pages.same_viewport 也要按这个顺序核对。
             return anchorY != nil && anchor == actual.anchor && anchorY == actual.anchorY
         }
         return anchorY == nil && offset == actual.offset && extent == actual.extent
@@ -114,6 +122,8 @@ struct LLReport: Codable, Identifiable {
     var currentSend: String? {
         guard state != "withdrawn", state != "stopped" else { return nil }
         let last = rounds.last?.sendID
+        // 例如刚退回第 1 轮时，sendID 和 last 都还指向首批。此时没有新批次可展示。
+        // 等第 2 轮被另一批领取，sendID 先变，rounds 要到答复落盘才会多一项。
         let id = awaitingReply ? (sendID == last ? nil : sendID) : (rounds.last?.sendID ?? sendID)
         guard let id, UUID(uuidString: id) != nil else { return nil }
         return id
@@ -156,7 +166,11 @@ struct LLSourceLocation: Codable, Equatable {
     let file: String
     let line: Int
     let column: Int
+    // elementIndex 从 0 开始，指回原票据 elements 数组。一个元素可以有多条候选，
+    // 所以不能拿定位结果在数组中的序号反推它属于选框里的哪个控件。
     let elementIndex: Int
+    // kind 表示把握程度，match 表示依据。列表里两个价格共用一条声明时，
+    // 可同时得到 ambiguous 与 creation，意思是创建行已知，商品实例还无法区分。
     let kind: String
     let match: String
 

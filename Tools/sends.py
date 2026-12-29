@@ -74,6 +74,8 @@ def allocate(q, ids):
     eligible = set(pending(q))
     if not ids or any(uid not in eligible for uid in ids):
         raise Refused("revisionChanged", "标注已经变更，请重新读取")
+    # submission 记录手机上一起发送的标注，batch.id 标识这次处理。
+    # 若首批 A、B 中只退回 B，新批次沿用 B 的标注 ID，revisions 只含 B 的第 2 轮。
     ids = next_group(q, ids)
     batch = dict(id=identifier(), state="queued", owner="", created=time.time(),
                  revisions={uid: len(q.rows[uid]["report"]["rounds"]) + 1 for uid in ids},
@@ -192,6 +194,8 @@ def take(q, batch, session, takeover=False):
             raise Refused("busy", "另一会话已领取此批次")
         batch.setdefault("previous", []).append(batch["owner"])
     files = None
+    # 首次领取后锁会释放，另一条请求可能在编辑途中接管。同一批只能取一次基线，
+    # 否则接管时已经改过的文件会变成新的“原文”，changes 就看不到前一会话的改动。
     if "baseline" not in batch:
         # 保存本批基线供重连、证据及差异核验，原始文件不会作为 MCP 文本返回给模型。
         base = q.target.root / "sends" / batch["id"] / "before"
@@ -331,6 +335,8 @@ def apply_workspace(q, batch):
     baseline = batch["baseline"]
     if set(map(str, original)) != set(baseline) or original.keys() != edited.keys():
         raise Refused("invalidPaths", "已登记的文件清单发生变化，未写回工程")
+    # 两边的预期版本可能不同。原工程应保持首次基线或上次写回的版本，副本应保持答复时的内容。
+    # 两张表都只记相对首次基线有差异的文件，所以查不到的路径仍要用基线核对。
     previous = batch.get("applied", {})
     staged = batch["staged"]
     for path in original:
@@ -347,6 +353,8 @@ def apply_workspace(q, batch):
 
 def finish(q, batch, install):
     """终态与回执共同提交。被退回时旧批次保持关闭，后续须重新申请一个批次。"""
+    # closed 结束的是会话交付。共用一次安装的两条标注可以一条已进入 review，
+    # 另一条仍在等用户打开详情页。各自的状态随后由 Queue.sync 按复拍结果推进。
     batch.update(state="closed", install=install, finished=time.time())
     batch["step"] = {"installed": "已安装并收到启动回执", "notRequired": "已答复，无需安装",
                      "waived": "本次跳过安装，未验证修复"}[install]
@@ -435,6 +443,8 @@ def resolve(q, args, session):
                    if request in b["requests"] and b["owner"] == session]
         if len(matches) == 1:
             args = dict(args, send_id=matches[0])
+    # 最后一条答复可能已关闭批次，只是响应没送到客户端。先核对会话归属，
+    # 允许它查询已保存的同一请求。只有新答复才需要下方的活动批次与轮次检查。
     batch = check_owner(q, args, session, False)
     # 省略 send_id 也必须先归一化再落盘，首轮关闭后按 request_id 找回时仍可比较。
     unversioned = not (args.get("send_id") or args.get("revision"))
@@ -457,6 +467,7 @@ def resolve(q, args, session):
         raise Refused("invalidReply", "提问不能声明代码修复", True)
     files = paths(q, batch, args)
     last = len(batch["done"])+1 == len(batch["revisions"])
+    # 即使最后一条只是提问，也要再读一次磁盘。前面已答复的修复可能在此期间被撤销。
     modified = changes(q, batch) if last or kind == "fixed" else []
     proven = {p for step in batch["steps"] if step["id"] == uid for p in step["files"]}
     if kind == "fixed" and (not modified or any(p not in modified for p in files)):
@@ -485,6 +496,8 @@ def resolve(q, args, session):
 
 def verify_final(modified, replies):
     """关闭混合批次和回修构建都重验布局修改仍存在，避免中途撤销却交付旧代码。"""
+    # 这里最多能证明文件有变化。若 A、B 都改了同一文件，只保留 B 的修改也能满足
+    # 文件级检查，所以安装后仍需对 A、B 各自复拍。
     fixed = [a for a in replies if a["as"] == "fixed"]
     if bool(modified) != bool(fixed) or any(file not in modified for a in fixed for file in a.get("files", [])):
         raise Refused("invalidEvidence", "最终源码与本批答复不一致，请核对是否撤销了修复", True)

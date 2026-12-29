@@ -31,9 +31,9 @@ flowchart TD
 | `request_id` | 这次答复是否已受理 | B2 的答复重试沿用同一请求号 |
 | `installID` | 画面由哪次安装产生 | 原票据记录旧包，本轮答复另记新包 |
 
-先读 [submission_ids](../../Tools/workflow.py#L142-L155) 和 [Queue._admit_submissions](../../Tools/workflow.py#L336-L351)。手机的 `*.send.json` 要与文件名对应，只接受 1 至 8 个互不重复的标注 UUID。Mac [同步草稿](../../Tools/workflow.py#L361-L390)时检查票据、安装回执和三张图片。即使拿到了清单和 A，只要 B 的裁图还在传，`drafts.issuperset(ids)` 就为假。等整组有效且无人归档，才一起从 `draft` 到 `sent`。旧版单张票据还有 `ticket.sent` 的兼容入口。
+先读 [submission_ids](../../Tools/workflow.py#L146-L159) 和 [Queue._admit_submissions](../../Tools/workflow.py#L342-L357)。手机的 `*.send.json` 要与文件名对应，只接受 1 至 8 个互不重复的标注 UUID。Mac [同步草稿](../../Tools/workflow.py#L367-L398)时检查票据、安装回执和三张图片。即使拿到了清单和 A，只要 B 的裁图还在传，`drafts.issuperset(ids)` 就为假。等整组有效且无人归档，才一起从 `draft` 到 `sent`。旧版单张票据还有 `ticket.sent` 的兼容入口。
 
-[分组与分配](../../Tools/sends.py#L28-L83)先从待处理项中选创建时间最早的一组，再把下一轮编号固定下来。以下节选自 `allocate`。
+[分组与分配](../../Tools/sends.py#L28-L85)先从待处理项中选创建时间最早的一组，再把下一轮编号固定下来。以下节选自 `allocate`。
 
 ```python
 ids = next_group(q, ids)
@@ -44,7 +44,7 @@ q.mcp.setdefault("batches", {})[batch["id"]] = batch
 q.mcp["active"] = batch["id"]
 ```
 
-`revisions` 的键就是成员表。编辑期间到达的 C 不会改变这一批还差几份答复。新清单按发送分组，带 `returnedAt` 的退回项按原清单和已完成轮数分组。已有历史却缺少退回时间的清单成员单独处理。全部来自旧版、没有清单时，仍允许一起处理。[自动唤醒](../../Tools/sends.py#L96-L117)还为同清单同轮未决定的条目留出最多 35 秒，给用户时间逐条操作。
+`revisions` 的键就是成员表。编辑期间到达的 C 不会改变这一批还差几份答复。新清单按发送分组，带 `returnedAt` 的退回项按原清单和已完成轮数分组。已有历史却缺少退回时间的清单成员单独处理。全部来自旧版、没有清单时，仍允许一起处理。[自动唤醒](../../Tools/sends.py#L98-L119)还为同清单同轮未决定的条目留出最多 35 秒，给用户时间逐条操作。
 
 ## 2. 谁启动 Agent，谁能领取
 
@@ -53,12 +53,12 @@ q.mcp["active"] = batch["id"]
 | 入口 | 谁发起处理 | 怎样交付 |
 | --- | --- | --- |
 | 专用 Codex 线程 | 本机监听进程通过 App Server 启动回合 | 专用 MCP 工具领取指定批次、上报进度、逐条答复 |
-| 普通 MCP 会话 | 已连接的客户端调用工具，旧的自动唤醒路径可用 [codex queue 通知绑定会话](../../Tools/sends.py#L118-L128) | 同样经过领取、归属校验和 `resolve` |
-| 独立运行 | [Queue.run](../../Tools/workflow.py#L466-L506) 调用 [agent.resolve](../../Tools/agent.py#L94-L141) | 一批一个临时目录和 `codex exec`，统一校验 JSON 答案 |
+| 普通 MCP 会话 | 已连接的客户端调用工具，旧的自动唤醒路径可用 [codex queue 通知绑定会话](../../Tools/sends.py#L120-L130) | 同样经过领取、归属校验和 `resolve` |
+| 独立运行 | [Queue.run](../../Tools/workflow.py#L476-L516) 调用 [agent.resolve](../../Tools/agent.py#L96-L145) | 一批一个临时目录和 `codex exec`，统一校验 JSON 答案 |
 
-专用线程有一个容易忽视的故障窗口。Mac 已发出启动请求，收到响应前进程退出。单看超时，无法区分请求丢失和模型已经在工作。读 [tick 与 reserve](../../Tools/native_agent.py#L86-L144)，在锁内核对项目和轮次，先给批次写入 `nativeAttempt` 并持久化。随后才有 [App Server 的 turn/start](../../Tools/native_rpc.py#L187-L214)。重启后能看到尝试记录就不盲目再投递。`reset_unclaimed` 还要求事件能证实领取失败，且无领取者、基线或答复。
+专用线程有一个容易忽视的故障窗口。Mac 已发出启动请求，收到响应前进程退出。单看超时，无法区分请求丢失和模型已经在工作。读 [tick 与 reserve](../../Tools/native_agent.py#L86-L144)，在锁内核对项目和轮次，先给批次写入 `nativeAttempt` 并持久化。随后才有 [App Server 的 turn/start](../../Tools/native_rpc.py#L189-L218)。重启后能看到尝试记录就不盲目再投递。`reset_unclaimed` 还要求事件能证实领取失败，且无领取者、基线或答复。
 
-专用线程能用的[五个工具](../../Tools/mcp_stdio.py#L29-L46)分别是 `quare_status`、`quare_inbox_next`、`quare_inbox_show`、`quare_inbox_progress`、`quare_inbox_resolve`。其中 `next` 要求 `send_id`，工具参数里去掉了自行接管和手填身份等选项。[take 与 check_owner](../../Tools/sends.py#L189-L262)再核对实际会话。重领时跳过 `done` 中已答复的成员，保留原始基线。
+专用线程能用的[五个工具](../../Tools/mcp_stdio.py#L29-L46)分别是 `quare_status`、`quare_inbox_next`、`quare_inbox_show`、`quare_inbox_progress`、`quare_inbox_resolve`。其中 `next` 要求 `send_id`，工具参数里去掉了自行接管和手填身份等选项。[take 与 check_owner](../../Tools/sends.py#L191-L266)再核对实际会话。重领时跳过 `done` 中已答复的成员，保留原始基线。
 
 独立入口遇到已绑定或活动的 MCP 批次会拒绝接手。它把允许访问的源码复制到临时目录，纯提问用只读沙盒，有修复项才用可写沙盒。[validate_answers](../../Tools/agent.py#L43-L65)核对答案与标注一一对应，禁止提问声明修复。读两条路径的日志时，别在独立入口寻找 MCP 的 `request_id`。
 
@@ -78,13 +78,13 @@ q.mcp["active"] = batch["id"]
 }
 ```
 
-[progress](../../Tools/sends.py#L265-L294) 要求这些文件使用基线中的相对路径。答复写入时，[证据标记](../../Tools/sends.py#L460-L469)取本条进度里报告过的文件与实际变化文件的交集，非空才记为 `verified`。这个字段只能把进度和差异联系起来。如何知道某个文件真的变过？
+[progress](../../Tools/sends.py#L269-L298) 要求这些文件使用基线中的相对路径。答复写入时，[证据标记](../../Tools/sends.py#L470-L480)取本条进度里报告过的文件与实际变化文件的交集，非空才记为 `verified`。这个字段只能把进度和差异联系起来。如何知道某个文件真的变过？
 
-首次领取时，[take](../../Tools/sends.py#L195-L218) 将原文保存在项目数据目录的 `sends/<批次>/before/`，把每个相对路径的 SHA-256 摘要放进 `baseline`。随后 [changes](../../Tools/sends.py#L297-L318) 对照文件集合，拒绝集合变化，按内容摘要找出改动文件，用原文和现文生成 `changes.diff`。即使修改时间相同，内容变化仍然可见。
+首次领取时，[take](../../Tools/sends.py#L197-L222) 将原文保存在项目数据目录的 `sends/<批次>/before/`，把每个相对路径的 SHA-256 摘要放进 `baseline`。随后 [changes](../../Tools/sends.py#L301-L322) 对照文件集合，拒绝集合变化，按内容摘要找出改动文件，用原文和现文生成 `changes.diff`。即使修改时间相同，内容变化仍然可见。
 
-如果编辑目录和工程源码目录不同，[apply_workspace](../../Tools/sends.py#L321-L345) 会检查两边。原件必须仍是基线或上次写回版本，副本必须仍是核对答复时的版本。有人在 Xcode 改了原件，或 Agent 在答复后又改了副本，都会停止写回。直接编辑路径跳过这一步。[apply_edits](../../Tools/agent.py#L68-L91) 保存备份和差异，每个文件替换前再读一次原件。单个文件可以原子替换，多文件写入中途出错仍要检查哪些文件已经生效。
+如果编辑目录和工程源码目录不同，[apply_workspace](../../Tools/sends.py#L325-L351) 会检查两边。原件必须仍是基线或上次写回版本，副本必须仍是核对答复时的版本。有人在 Xcode 改了原件，或 Agent 在答复后又改了副本，都会停止写回。直接编辑路径跳过这一步。[apply_edits](../../Tools/agent.py#L68-L93) 保存备份和差异，每个文件替换前再读一次原件。单个文件可以原子替换，多文件写入中途出错仍要检查哪些文件已经生效。
 
-[resolve](../../Tools/sends.py#L429-L483) 在同一所有者和批次下查 `requests`。相同请求号、相同归一化参数会返回 `replay=True`，免去再追加一轮。相同号却改了答复内容会被拒绝。第二轮起必须提供 `send_id` 或 `revision`。最后一条即使是提问，也要再运行 [verify_final](../../Tools/sends.py#L486-L490)。
+[resolve](../../Tools/sends.py#L437-L494) 在同一所有者和批次下查 `requests`。相同请求号、相同归一化参数会返回 `replay=True`，免去再追加一轮。相同号却改了答复内容会被拒绝。第二轮起必须提供 `send_id` 或 `revision`。最后一条即使是提问，也要再运行 [verify_final](../../Tools/sends.py#L497-L503)。
 
 ```python
 fixed = [a for a in replies if a["as"] == "fixed"]
@@ -96,9 +96,9 @@ if bool(modified) != bool(fixed) or any(file not in modified for a in fixed for 
 
 ## 4. 批次关闭后，为什么还能退回一条
 
-[deliver 和 finish](../../Tools/sends.py#L348-L411) 只把 `fixed` 项交给 [Queue.install](../../Tools/workflow.py#L434-L464)。纯答疑批次以 `notRequired` 结束。有修复时共用一次构建安装，启动成功就把版本号写进各自最新一轮，先保存再同步。此时可能同时看到批次 `closed`、A 已 `review`、B 还在 `waiting`。三个状态分别描述交付完成、A 已有可比画面、B 仍缺复拍。
+[deliver 和 finish](../../Tools/sends.py#L354-L419) 只把 `fixed` 项交给 [Queue.install](../../Tools/workflow.py#L444-L474)。纯答疑批次以 `notRequired` 结束。有修复时共用一次构建安装，启动成功就把版本号写进各自最新一轮，先保存再同步。此时可能同时看到批次 `closed`、A 已 `review`、B 还在 `waiting`。三个状态分别描述交付完成、A 已有可比画面、B 仍缺复拍。
 
-[decide](../../Tools/workflow.py#L158-L171) 只对 `review` 或 `answered` 的最后一轮生效，核心分支如下。
+[decide](../../Tools/workflow.py#L162-L177) 只对 `review` 或 `answered` 的最后一轮生效，核心分支如下。
 
 ```python
 if action == "accept":
@@ -169,7 +169,7 @@ invalidEvidence
 
 ## 思考题
 
-**安装命令中断，应该再让 Agent 修改一遍吗？** 先查看 [recover_install](../../Tools/sends.py#L366-L389)。若修复项的安装号一致，且持久回执的版本、设备和应用对应，可以补登记。证据不足则保留修改和答复，进入 `buildFailed` 供显式重试。独立入口也有[保留答复、只重试安装](../../Tools/workflow.py#L469-L497)的分支。
+**安装命令中断，应该再让 Agent 修改一遍吗？** 先查看 [recover_install](../../Tools/sends.py#L374-L397)。若修复项的安装号一致，且持久回执的版本、设备和应用对应，可以补登记。证据不足则保留修改和答复，进入 `buildFailed` 供显式重试。独立入口也有[保留答复、只重试安装](../../Tools/workflow.py#L479-L507)的分支。
 
 **为什么 A 已接受仍值得回看？** A 和 B 同属一个源文件，还可能共用样式或容器。队列保证 A 没被重新派发，后续代码仍可能影响 A。下一章沿着手机传回的证据，追踪怎样认出正确的新包和页面。
 

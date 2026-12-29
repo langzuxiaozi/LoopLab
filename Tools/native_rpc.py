@@ -130,6 +130,8 @@ class NativeRPC:
         deadline = time.monotonic()+self.timeout
         while True:
             packet = self.receive(deadline)
+            # 同一条连接既收调用结果，也收服务端发来的事件和请求。等待响应期间
+            # 先分流带 method 的消息，否则一条提前到达的完成通知就会被当成编号错乱。
             if "method" in packet:
                 self.event(packet)
                 continue
@@ -208,6 +210,8 @@ class NativeRPC:
         return data
 
     def begin(self, text, message_id):
+        # 先清上轮事件再发请求。call 等待回执时就可能收到本轮的工具事件，
+        # 此时若在返回后才清空，complete 会失去已经发生的操作记录。
         self.events.clear()
         response = self.call("turn/start",dict(threadId=self.thread,clientUserMessageId=message_id,
                       input=[{"type":"text","text":text,"text_elements":[]}]))

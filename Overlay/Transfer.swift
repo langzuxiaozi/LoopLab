@@ -48,6 +48,8 @@ struct LoopTransfer {
         }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
         let out = root.appendingPathComponent("out")
+        // 每轮从空表开始，旧缓存只用于复用未变文件的摘要。
+        // 直接沿用旧表会把已删除的截图继续列入清单，Mac 会反复请求不存在的附件。
         var next = [String: (Date, Int, File)]()
         for url in try fm.contentsOfDirectory(at: out, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) {
             let attributes = try url.resourceValues(forKeys: keys)
@@ -60,6 +62,8 @@ struct LoopTransfer {
                 next[name] = (time, size, try File(url))
             }
         }
+        // 原子替换只保证读者看到一份完整清单，无法冻结 Mac 随后要取的附件。
+        // Tools/transfer.py 在下载后还要比对长度和摘要，防止两次发布的文件混成一批。
         let payload = Manifest(build: LoopBuild.id, identity: identity, files: next.mapValues { $0.2 })
         try JSONEncoder().encode(payload).write(to: root.appendingPathComponent("sync.json"), options: .atomic)
         cache = next

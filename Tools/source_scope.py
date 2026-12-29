@@ -14,6 +14,8 @@ def enabled(config, feature):
     from target_scope import policy
     registration = policy(config)
     if registration:
+        # 登记一旦存在，就按这份配置决定每一项能力。某项缺失时若再查示例配置，
+        # 刻意关闭的功能可能仅因为工程路径与示例相同而重新打开。
         return registration.get(feature) is True
     for row in read(ROOT / "Tools/DevelopmentProfiles.json", []):
         if (row.get(feature) is True
@@ -85,6 +87,8 @@ class Sources(Mapping):
         return len(self.index)
 
     def __contains__(self, key):
+        # Mapping 默认通过 __getitem__ 试读。定位时会对每个索引条目问一次“文件还在吗”，
+        # 这里仅查清单，避免同一文件反复读盘。文件版本等到真正读取时再核对。
         return key in self.index
 
     def __getitem__(self, key):
@@ -92,6 +96,9 @@ class Sources(Mapping):
         path = self.root / key
         try:
             if path.resolve() == path:
+                # 从枚举到真正读盘之间，编辑器可能用同名新文件替换了原件。
+                # fstat 检查已打开的文件描述符，能确认读到的是哪个文件。读取前后各核对一次，
+                # 还可以发现读取过程中发生的原地修改。发现变化就让调用者重新建立清单。
                 with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
                     if _identity(os.fstat(stream.fileno())) == expected:
                         # 限长读取避免检查完大小后文件继续增长。保留原始换行符供摘要与差异核对。

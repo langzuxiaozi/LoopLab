@@ -30,13 +30,13 @@ flowchart TD
 
 先约定两个 Xcode 里的名词。一个 **Target** 描述要生成的一个产品，例如 App 或库。一个 **Scheme** 描述构建、运行和测试时要用哪些目标和配置。这里称承载标注窗口的业务 App 为**宿主**。
 
-在 [Tools/loop 的检查入口](../../Tools/loop#L137-L153)，命令先找工程容器，确定 Scheme 和目标名称，再读取构建设置。Scheme 可以组织多个 Target 一起构建，例如应用、依赖库和配套应用。它的名称不足以确定最终要改动哪一条链接命令。
+在 [Tools/loop 的检查入口](../../Tools/loop#L139-L157)，命令先找工程容器，确定 Scheme 和目标名称，再读取构建设置。Scheme 可以组织多个 Target 一起构建，例如应用、依赖库和配套应用。它的名称不足以确定最终要改动哪一条链接命令。
 
-[build_args 与 settings_rows](../../Tools/xcode.py#L58-L139) 让查询与实际构建共用 Debug 配置和目的地。未签名的设备检查使用 `generic/platform=iOS`。全局强制 `-sdk iphoneos` 可能连带改变其他平台的依赖，脚本让各 Target 按自己的设置选择 SDK。
+[build_args 与 settings_rows](../../Tools/xcode.py#L58-L141) 让查询与实际构建共用 Debug 配置和目的地。未签名的设备检查使用 `generic/platform=iOS`。全局强制 `-sdk iphoneos` 可能连带改变其他平台的依赖，脚本让各 Target 按自己的设置选择 SDK。
 
-[app_settings](../../Tools/xcode.py#L72-L113) 先筛选目标平台上的应用产品，再按指定名称消除歧义。它还要求 Xcode 展开后的 `LOOPLAB_SCOPE` 在所有返回行中唯一。这个字符串由[平台、产品类型、工程名和 Target 名](../../Tools/xcode.py#L7-L10)组合而成，转换规则交给 Xcode 处理。即使你准确选中了一个应用，只要另一行展开到相同的键，也不能继续。
+[app_settings](../../Tools/xcode.py#L72-L115) 先筛选目标平台上的应用产品，再按指定名称消除歧义。它还要求 Xcode 展开后的 `LOOPLAB_SCOPE` 在所有返回行中唯一。这个字符串由[平台、产品类型、工程名和 Target 名](../../Tools/xcode.py#L7-L10)组合而成，转换规则交给 Xcode 处理。即使你准确选中了一个应用，只要另一行展开到相同的键，也不能继续。
 
-[scoped_overrides 的原始代码](../../Tools/xcode.py#L142-L150)值得逐行读。
+[scoped_overrides 的原始代码](../../Tools/xcode.py#L144-L155)值得逐行读。
 
 ```python
 key=b["LOOPLAB_SCOPE"]
@@ -46,11 +46,11 @@ args=[f'LL_LINK_{key}="{module}" "{bootstrap}"',
 
 假设所选应用的键是 `APP_A`。Python 只定义了 `LL_LINK_APP_A`，值为两个文件路径。随后 Xcode 在每个 Target 的上下文里展开嵌套变量。应用获取这两个路径，键为 `LIB_B` 的库则去找 `LL_LINK_LIB_B`，本次调用没有给它添加文件。`$(inherited)` 保留原链接选项，例如已有的框架和 `-ObjC`。
 
-这个限制针对额外的链接输入。未签名检查还会传入 `CODE_SIGNING_ALLOWED=NO`，不能据此推断每个构建参数都按 Target 隔离。业务源码允许读取哪些文件，则由[源码范围登记](../../Tools/target_scope.py#L253-L276)另行决定。
+这个限制针对额外的链接输入。未签名检查还会传入 `CODE_SIGNING_ALLOWED=NO`，不能据此推断每个构建参数都按 Target 隔离。业务源码允许读取哪些文件，则由[源码范围登记](../../Tools/target_scope.py#L261-L286)另行决定。
 
 ## 2. 从两个编译器追踪同一个函数
 
-[compile_overlay](../../Tools/target.py#L429-L487) 在本地缓存生成 `LoopBuild.swift`，写入本轮安装标识、受信任的历史标识和可用的页面恢复配置。接着它再按本轮构建目录读取设置，核对产品名，拼出目标三元组。例如最低部署版本为 17.0 时，设备使用 `arm64-apple-ios17.0`，模拟器另加 `-simulator`。两者即使同为 arm64，目标平台仍有区别。
+[compile_overlay](../../Tools/target.py#L431-L493) 在本地缓存生成 `LoopBuild.swift`，写入本轮安装标识、受信任的历史标识和可用的页面恢复配置。接着它再按本轮构建目录读取设置，核对产品名，拼出目标三元组。例如最低部署版本为 17.0 时，设备使用 `arm64-apple-ios17.0`，模拟器另加 `-simulator`。两者即使同为 arm64，目标平台仍有区别。
 
 | 输入 | 编译动作 | 产物承担的工作 |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ args=[f'LL_LINK_{key}="{module}" "{bootstrap}"',
 
 ## 3. App 启动时，谁先调用谁
 
-[Bootstrap.m](../../Tools/Bootstrap.m#L5-L14) 中的关键两行如下。
+[Bootstrap.m](../../Tools/Bootstrap.m#L5-L19) 中的关键两行如下。
 
 ```objc
 extern void LoopLabStart(void);
@@ -81,15 +81,15 @@ public func loopLabStart() {
 }
 ```
 
-这里有两种调用机制。跨语言入口通过 C 符号链接。进入 [LoopCoordinator](../../Overlay/Host.swift#L13-L51) 后，`NSObject` 子类用 `#selector` 注册 Scene 通知，`@objc` 方法可由 Objective-C Runtime 按选择子调用。工具无需交换宿主类的方法实现。
+这里有两种调用机制。跨语言入口通过 C 符号链接。进入 [LoopCoordinator](../../Overlay/Host.swift#L13-L53) 后，`NSObject` 子类用 `#selector` 注册 Scene 通知，`@objc` 方法可由 Objective-C Runtime 按选择子调用。工具无需交换宿主类的方法实现。
 
 可以把选择子理解成方法名的运行时标识。注册观察者时，通知中心记住接收者和选择子。通知到达时，由接收者的类决定如何响应该消息。`#selector(activated(_:))` 让编译器在此处检查方法引用，重命名后容易发现漏改的调用点。回调再把 `note.object` 转成 `UIWindowScene`，由此确定事件属于哪一个窗口场景。若只观察 App 启动，用户后来打开的第二个场景就可能一直没有入口。
 
-`observing` 防止重复注册。协调器既遍历已经连接的 Scene，也监听之后的激活事件。`ObjectIdentifier(scene)` 让同一个 Scene 只拥有一个工具窗口。断开后从字典移除窗口并清空根控制器。注意 [hitTest](../../Overlay/Host.swift#L54-L65) 的最后一层判断。空闲时命中透明背景会返回 `nil`，业务按钮仍可接收点击。打开工具后根视图接住背景触摸，避免用户在保存备注时点到下层按钮。
+`observing` 防止重复注册。协调器既遍历已经连接的 Scene，也监听之后的激活事件。`ObjectIdentifier(scene)` 让同一个 Scene 只拥有一个工具窗口。断开后从字典移除窗口并清空根控制器。注意 [hitTest](../../Overlay/Host.swift#L56-L67) 的最后一层判断。空闲时命中透明背景会返回 `nil`，业务按钮仍可接收点击。打开工具后根视图接住背景触摸，避免用户在保存备注时点到下层按钮。
 
 ## 4. 构建成功后还要找证据
 
-[verify_link](../../Tools/target.py#L330-L370) 读取构建日志，要求链接命令同时拿到两个目标文件，并且只能指向一个允许的产物。某些构建布局把业务代码放进 `Voyage.debug.dylib`，只看主可执行文件就会漏掉它。脚本最后对真实产物运行 `nm -gjU`，检查已定义的外部符号中有 `_LoopLabStart`。单看某处引用了这个名字，无法确认函数实现已进入产物。
+[verify_link](../../Tools/target.py#L332-L372) 读取构建日志，要求链接命令同时拿到两个目标文件，并且只能指向一个允许的产物。某些构建布局把业务代码放进 `Voyage.debug.dylib`，只看主可执行文件就会漏掉它。脚本最后对真实产物运行 `nm -gjU`，检查已定义的外部符号中有 `_LoopLabStart`。单看某处引用了这个名字，无法确认函数实现已进入产物。
 
 在 Mac 上阅读一次已有构建的 `build.log` 时，试着把两种证据分栏。设置回显中出现 `Markup.o` 说明设置值已传入，实际命令中同时出现两个对象的完整路径和正确的 `-o` 输出才说明链接目标符合预期。源码用 `shlex.split` 拆出参数，再从末尾查找 `-o`，既能处理含空格的工程目录，也能避开前面传给子工具的同名选项。它只解析日志，不执行其中的命令。
 

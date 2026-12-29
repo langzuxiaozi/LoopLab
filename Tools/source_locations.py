@@ -8,6 +8,9 @@ import re
 from common import valid_id
 
 
+# 从文件末尾的 locate 读起。把价格标签的声明下移一行，结构键可以不变，旧行号却失效了。
+# verified_site 核对采集时的标记，_exact 再核对眼前的源码。复拍可以单独复用前一步，
+# 分别查询新旧安装的索引，比较两次记录的声明身份。
 def installation_index(root, installation):
     # 手机只提供安装 UUID。索引路径由 Mac 构造，索引内的文件名也只用于查内存字典。
     if not valid_id(installation):
@@ -46,6 +49,8 @@ def verified_site(index, site, identifier):
             or not all(isinstance(p, str) for p in parts) or not parts[0]):
         return None
     if "objcAnchor" in entry or "swiftAnchor" in entry:
+        # 业务也可能碰巧使用 llswift. 开头的 ID。先看构建器写入的锚点类型，再核对键。
+        # 创建记录的 token 指向变量名，例如 price。把它当 SwiftUI 的构造词会查错列。
         swift = "swiftAnchor" in entry
         prefix = "llswift" if swift else "llobjc"
         if (("objcAnchor" in entry and swift) or not is_creation(entry)
@@ -72,6 +77,8 @@ def verified_site(index, site, identifier):
         row = entry["row"]
         if not isinstance(row, str) or not re.fullmatch(r"[0-9a-f]{16}", row):
             return None
+        # 例如 Text(place.name) 的 row 指向外层按钮的动态 ID 声明。父子关系由同一次
+        # 语法遍历确定，两个文件即使碰巧写了相同的 ID 模板，也不能拼成一条记录。
         parent = entries.get(row)
         fields = parent.get("parts") if isinstance(parent, dict) else None
         if (not isinstance(fields, list) or len(fields) != 2 or "constructor" in parent
@@ -92,6 +99,8 @@ def verified_site(index, site, identifier):
 
 def _exact(root, tickets, files, sources):
     """按安装版本取对应的 site，逐文件核对当前摘要和 UTF-8 成员名位置。"""
+    # 先按安装号合并索引读取，再按文件合并原文读取。两次分组都会打乱选区顺序，
+    # 所以始终带着 (票据 ID, 元素下标)。同一列表模板的多个实例可能共用一个 site。
     installations = defaultdict(list)
     for ticket in tickets:
         for index, element in enumerate(ticket.get("elements", [])):
@@ -105,6 +114,8 @@ def _exact(root, tickets, files, sources):
             if entry is None:
                 continue
             file, line, column = (entry.get(k) for k in ("file", "line", "column"))
+            # 旧安装可能包含后来移出 Target 的文件。只在本轮清单里查相对路径，
+            # 直接按索引里的文件名打开磁盘文件会让过期的登记继续生效。
             if (isinstance(file, str) and file in files and files[file].suffix == (".m" if entry.get("language") == "objc" else ".swift") and type(line) is int and line >= 1
                     and type(column) is int and column >= 1):
                 requested[file].append((key, line, column, entry.get("sha256"), entry.get("constructor"),
@@ -117,6 +128,8 @@ def _exact(root, tickets, files, sources):
         digest = hashlib.sha256(raw).hexdigest()
         lines = defaultdict(list)
         for key, line, column, expected, constructor, creation in records:
+            # 一旦版本不同，旧行上仍能读到 Text 也可能只是相邻标题移了过来。
+            # 此时让 locate 从当前源码重新找候选，避免把“看起来还对”的行号当作精确位置。
             if digest == expected:
                 lines[line].append((key, column, constructor, creation))
         if not lines:
@@ -197,6 +210,8 @@ def _tokens(data, objc=False):
             if end.group().startswith(b"\\"):
                 continue
             if token["name"] and end.group() == b'"' and end.start() - cursor <= 1024:
+                # 看到开引号只能确定前缀。Text("价格" + unit) 里显示的值依赖 unit，
+                # 必须再看闭引号后的分隔符，才能把直接实参与这类表达式区分开。
                 tail = data[end.end():end.end()+128].lstrip(b" \t")
                 member = token["name"]
                 if objc and token["op"] == b":":
@@ -254,6 +269,8 @@ def _candidates(files, unresolved, sources):
             previous = offset
             column = offset - last_break
             for key in keys:
+                # 第二处命中已足以证明歧义。最多留三处给人对照，避免常见的“确定”
+                # 在整个工程里出现很多次时撑大每张票据。列表长度不能当成总命中数。
                 if len(hits[key]) < 3:
                     hits[key].append(dict(file=name, line=line, column=column))
     return hits
@@ -287,6 +304,8 @@ def locate(root, tickets, sources):
             value = element["label" if match == "label" else "identifier"].encode()
             choices = hits.get((match, value))
             if choices:
+                # 即使全工程只搜到一次，静态扫描也不知道该分支当时是否执行。
+                # 一旦较强的线索有结果就停止，不能用唯一的文案替复用的业务 ID 做选择。
                 kind = "candidate" if len(choices) == 1 else "ambiguous"
                 locations[uid].extend(dict(elementIndex=index, kind=kind, match=match, **p) for p in choices)
                 break

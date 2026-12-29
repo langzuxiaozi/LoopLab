@@ -39,7 +39,7 @@ LoopLab 在生成 Debug 编译输入时为标题追加一个透明背景。这�
 
 ## 2. 从修饰链尾走回构造词，再到链尾插入
 
-在 [Sites.swift 的语句访问器](../../Tools/Sites.swift#L133-L152)中，从外到内读 `Text("杭州漫游").font(.headline)`。最先看到的调用是 `font`。以下是向左查找的循环。
+在 [Sites.swift 的语句访问器](../../Tools/Sites.swift#L143-L164)中，从外到内读 `Text("杭州漫游").font(.headline)`。最先看到的调用是 `font`。以下是向左查找的循环。
 
 ```swift
 var root = expression
@@ -55,9 +55,9 @@ while let member = root.calledExpression.as(MemberAccessExprSyntax.self) {
 - 如果把定位列记在 `font` 上，后来换成 `bold`，源码核验就很难说明这条记录对应什么控件。
 - 如果在 `Text(...)` 后立即插入背景，后面的 `.padding()` 就在标记范围外。当前写法把同一条链上已有的修饰符都纳入测量。例子里的水平内边距属于外层 `HStack`，仍然不会算到标题上。
 
-[上下文检查](../../Tools/Sites.swift#L83-L130)会沿父节点查找受支持的布局闭包和返回 `some View` 的成员。把背景加在要求具体 `Text` 类型的赋值或拼接中可能破坏类型检查，因此访问器只接收有限的独立调用。若链上已有 `accessibilityIdentifier`，循环会退出，让[另一条访问路径](../../Tools/Sites.swift#L154-L169)尝试读取显式标识。遇到无法解析的变量标识也不会偷偷补一个推断标识。
+[上下文检查](../../Tools/Sites.swift#L89-L140)会沿父节点查找受支持的布局闭包和返回 `some View` 的成员。把背景加在要求具体 `Text` 类型的赋值或拼接中可能破坏类型检查，因此访问器只接收有限的独立调用。若链上已有 `accessibilityIdentifier`，循环会退出，让[另一条访问路径](../../Tools/Sites.swift#L166-L181)尝试读取显式标识。遇到无法解析的变量标识也不会偷偷补一个推断标识。
 
-[Python 变换器](../../Tools/instrument.py#L121-L139)按 `owner` 路径和构造词分组。第 375 行的路径从内向外是 `HStack → VStack → NavigationStack → body → TravelGuide`。注意第 361 行「旅行指南」在另一个 `HStack` 中，走过的容器名称序列却相同。因此第 361、375、377 行同组，标题排第 2，共 3 个。这里的序号只说明代码结构，不能用作景点编号。
+[Python 变换器](../../Tools/instrument.py#L131-L151)按 `owner` 路径和构造词分组。第 375 行的路径从内向外是 `HStack → VStack → NavigationStack → body → TravelGuide`。注意第 361 行「旅行指南」在另一个 `HStack` 中，走过的容器名称序列却相同。因此第 361、375、377 行同组，标题排第 2，共 3 个。这里的序号只说明代码结构，不能用作景点编号。
 
 ## 3. 动手把第 375 行变成编译器输入
 
@@ -99,7 +99,7 @@ Text("杭州漫游").font(.headline).__ll6View("fe58748906805d54375", "ll6.Text.
 
 观察第二次输出。少传第 361 行记录后，标题排第 1，共 2 个，第二个字符串变为 `ll6.Text.hocmofehhpcaffdb`。原文件字节和标题起点没动，所以第一个字符串仍由同一个 16 位十六进制 `site` 和十进制行号 `375` 组成。
 
-如果输出与示例不同，对照[两次计算的输入](../../Tools/instrument.py#L71-L104)逐项排查。
+如果输出与示例不同，对照[两次计算的输入](../../Tools/instrument.py#L73-L108)逐项排查。
 
 - 只有 `site` 不同，先看文件是否改过行尾。即便只把 LF 换成 CRLF，整个文件的摘要也会变。若报「语法位置已失效」，检查偏移是否按 UTF-8 字节计算，中文字符个数不能直接当字节数。
 - 只有结构键不同，检查 `owner` 顺序、同组数量和序号。函数把摘要片段的十六进制数字映射成 `a` 到 `p`，避免一长串数字触发隐私遮罩。
@@ -121,11 +121,11 @@ LL6|fe58748906805d54|JournalView.swift:375|ll6.Text.odndajigeldfnkbp
 - `sizeThatFits` 读取 SwiftUI 提议的宽高。两者都有限时按非负尺寸返回，任一缺失或非有限时返回 `nil`，交给默认测量。这个矩形表示布局范围，可能包含留白。
 - `updateUIView` 每次更新都执行 `view.layer.name = tag`。若只在创建时写入，复用同一个背景视图显示另一行数据后，就可能带着上一行的标识。
 
-[截图遍历](../../Overlay/Capture.swift#L248-L269)用 `view.convert(view.bounds, to: window)` 把局部矩形换到窗口坐标。直接读 `frame` 只能得到相对父视图的位置，嵌套滚动后尤其容易偏移。遍历遇到滚动或剪裁容器时收窄可见范围，[inspect](../../Overlay/Capture.swift#L197-L223) 再把候选与该范围求交。截图完成后，[与隐私遮罩相交的候选也会移除](../../Overlay/Capture.swift#L322-L336)。
+[截图遍历](../../Overlay/Capture.swift#L254-L277)用 `view.convert(view.bounds, to: window)` 把局部矩形换到窗口坐标。直接读 `frame` 只能得到相对父视图的位置，嵌套滚动后尤其容易偏移。遍历遇到滚动或剪裁容器时收窄可见范围，[inspect](../../Overlay/Capture.swift#L203-L229) 再把候选与该范围求交。截图完成后，[与隐私遮罩相交的候选也会移除](../../Overlay/Capture.swift#L332-L346)。
 
 ## 5. 圈框擦到下一行，谁排在前面
 
-[ranked](../../Overlay/Capture.swift#L115-L137) 先要求有交集，然后要求控件包含框心，或选框包含控件中心。通过后才计算分数。以下为源码节选。
+[ranked](../../Overlay/Capture.swift#L119-L141) 先要求有交集，然后要求控件包含框心，或选框包含控件中心。通过后才计算分数。以下为源码节选。
 
 ```swift
 let weight: CGFloat = element.inferred ? 1.4 :
@@ -148,11 +148,11 @@ return (intersection / max(1, union) * weight * focus, element)
 
 看[地点卡片](../../Tests/Fixtures/Pages/JournalView.swift#L407-L432)。第 420、421 行分别是 `Text(place.name)` 和 `Text(place.walk)`。每张卡片都执行这两行，单靠第 420 行的 site 只能找到名称模板。
 
-**编译时先证明归属。** [rowReference](../../Tools/Sites.swift#L60-L81) 核对 `ForEach(places) { place in … }` 和第 431 行按钮标识里的 `place.id`。两个子控件有不同的结构键，但都指向同一父 site，标记还带上静态部分 `guide.place.` 的长度 12。这样无需给每个子控件重新执行一次 `place.id`。
+**编译时先证明归属。** [rowReference](../../Tools/Sites.swift#L64-L87) 核对 `ForEach(places) { place in … }` 和第 431 行按钮标识里的 `place.id`。两个子控件有不同的结构键，但都指向同一父 site，标记还带上静态部分 `guide.place.` 的长度 12。这样无需给每个子控件重新执行一次 `place.id`。
 
-**运行时再确认实例。** [resolveRows](../../Overlay/Capture.swift#L68-L113) 用父 site 找可见卡片，要求恰好一张包含子控件中心，且该行的完整标识唯一、长度大于 12。通过后，将完整父标识如 `guide.place.longjing` 的 SHA-256 摘要前 16 字节转为 32 个十六进制字符，追加到子控件的结构键。倒序排列时，龙井村的行号变了，业务 ID 仍是原来的值。
+**运行时再确认实例。** [resolveRows](../../Overlay/Capture.swift#L68-L117) 用父 site 找可见卡片，要求恰好一张包含子控件中心，且该行的完整标识唯一、长度大于 12。通过后，将完整父标识如 `guide.place.longjing` 的 SHA-256 摘要前 16 字节转为 32 个十六进制字符，追加到子控件的结构键。倒序排列时，龙井村的行号变了，业务 ID 仍是原来的值。
 
-**证据不足时停止推断。** 如果两张卡片同时包住子控件中心，程序标记重复实例。[复拍匹配](../../Overlay/Capture.swift#L393-L405)会拒绝该目标。[Mac 核验](../../Tools/source_locations.py#L63-L82)会检查父子记录和实例后缀。若能核实声明但角色重复，结果降为 `ambiguous`。若缺少合法后缀，精确核验就会失败，[静态检索](../../Tools/source_locations.py#L269-L293)可能只给出候选，也可能没有结果。
+**证据不足时停止推断。** 如果两张卡片同时包住子控件中心，程序标记重复实例。[复拍匹配](../../Overlay/Capture.swift#L403-L418)会拒绝该目标。[Mac 核验](../../Tools/source_locations.py#L68-L89)会检查父子记录和实例后缀。若能核实声明但角色重复，结果降为 `ambiguous`。若缺少合法后缀，精确核验就会失败，[静态检索](../../Tools/source_locations.py#L286-L312)可能只给出候选，也可能没有结果。
 
 ## 课后自测
 

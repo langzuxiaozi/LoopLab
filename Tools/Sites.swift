@@ -5,6 +5,8 @@ import SwiftSyntax
 /// 在 Mac 端读取 Swift 源码的不可变快照，仅返回语法位置，不编译或执行传入内容。
 /// 字节偏移与 SourceLocationConverter 的列均使用 UTF-8，避免中文或 emoji 引起错行。
 private struct Site: Encodable {
+    // [start, end) 圈定跳转时要核对的词，argument 标出改写点。偏移从 0 开始，
+    // line 和 column 则从 1 开始，供 Mac 在原文件中复核和跳转。
     let start: Int
     let end: Int
     let argument: Int
@@ -18,6 +20,8 @@ private struct Site: Encodable {
     var owner: [String]?
     /// 仅用于标注有稳定身份的循环行。记录外层显式标识的源码偏移，绝不发送 Swift 表达式给设备。
     var row: Int?
+    // UIKit 创建记录把定位点放在变量名上，另用 [argument, creationEnd) 包住初始化调用。
+    // 例如 let price = UIKit.UILabel()，生成结构键用 UILabel，callee 则保留模块限定。
     var creationType: String?
     var callee: String?
     var creationEnd: Int?
@@ -76,6 +80,8 @@ private final class Sites: SyntaxVisitor {
             key = String(path.dropFirst(2))
             guard key.range(of: #"\A[A-Za-z_]\w*\z"#, options: .regularExpression) != nil else { return nil }
         } else if call.arguments.count != 1 { return nil }
+        // ForEach 若按 place.code 区分行，插值用 place.id 或 other.code 都可能拼出合法字符串，
+        // 却与循环的身份规则不同。返回修饰符名的偏移，让子控件能引用同一份父行记录。
         guard expr.expressions.trimmedDescription == parameter + "." + key else { return nil }
         return member.declName.baseName.positionAfterSkippingLeadingTrivia.utf8Offset
     }
@@ -85,6 +91,8 @@ private final class Sites: SyntaxVisitor {
         var identity: FunctionCallExprSyntax?
         var row: Int?
         var insideLabel = false
+        // 从内向外走时，先遇到包住当前控件的修饰符，再遇到 ForEach 闭包。只有这段路径
+        // 上的标识能提供行身份。循环外的列表标识由所有行共享，不能用来区分行。
         var parent = item.parent
         while let current = parent {
             if let closure = current.as(ClosureExprSyntax.self) {
@@ -126,6 +134,8 @@ private final class Sites: SyntaxVisitor {
             }
             parent = current.parent
         }
+        // 普通按钮只保留外层命中，避免标题与按钮重复占据同一选区。带行身份的卡片
+        // 可以把名称和说明分别关联到同一条数据，因此允许标记其 label 内的控件。
         guard path.count >= 2, !insideLabel || row != nil else { return nil }
         return (path, row)
     }
@@ -142,6 +152,8 @@ private final class Sites: SyntaxVisitor {
         }
         guard let token = root.calledExpression.as(DeclReferenceExprSyntax.self)?.baseName,
               Self.controls.contains(token.text), let owner = owner(of: item) else { return .visitChildren }
+        // Text(...).padding() 的定位点在 Text，透明背景却应放在 padding 之后，
+        // 才能测到带留白的范围。插在末尾的行注释之前，避免新修饰符被注释吞掉。
         let position = token.positionAfterSkippingLeadingTrivia
         let location = lines.location(for: position)
         found.append(Site(start: position.utf8Offset, end: token.endPositionBeforeTrailingTrivia.utf8Offset,
@@ -198,6 +210,8 @@ private final class UIKitSites: SyntaxVisitor {
         }
     }
 
+    // 先走完整棵树再筛选，后面出现的同名变量也会使先前候选失去唯一性。
+    // 例如同一个方法的两个分支都声明 label，所属路径不含分支名，无法区分。
     func results() -> [Site] {
         candidates.filter { site in
             guard let owner = site.owner, counts[owner] == 1 else {
@@ -208,6 +222,8 @@ private final class UIKitSites: SyntaxVisitor {
         }
     }
 
+    // 两个 lazy 属性内部都可能叫 label。把外层属性名也纳入路径，既能区分二者，
+    // 又能把绑定留在原闭包里，等属性首次被读取时再执行。
     // 仅允许立即调用的 lazy 闭包直接返回刚创建的常量。绑定位置仍在内部构造调用处。
     private func lazyOwner(_ closure: ClosureExprSyntax, node: VariableDeclSyntax, name: String) -> String? {
         guard node.bindingSpecifier.text == "let", closure.signature == nil,
@@ -224,6 +240,8 @@ private final class UIKitSites: SyntaxVisitor {
         return binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text
     }
 
+    // 这些函数的实现可能交给调用方编译。注入的辅助函数只在当前文件可见，
+    // 在这些函数体里引用它可能使原来能编译的代码失效。
     private func disallowsPrivateHelper(_ attributes: AttributeListSyntax) -> Bool {
         attributes.contains { item in
             guard let name = item.as(AttributeSyntax.self)?.attributeName.trimmedDescription else { return true }
@@ -261,6 +279,7 @@ private final class UIKitSites: SyntaxVisitor {
             }
             parent = current.parent
         }
+        // 在判断构造类型之前计数。另一个变量即使来自工厂、不会插桩，也可能与候选同名。
         for item in node.bindings {
             if let id = item.pattern.as(IdentifierPatternSyntax.self)?.identifier.text {
                 counts[path + [id], default: 0] += 1
@@ -309,6 +328,8 @@ private func collect(_ text: String) -> Analysis {
         result.sites += index.found
     }
     guard CommandLine.arguments.contains("--uikit") else { return result }
+    // 文件即使只导入 UIKit.UILabel 也可能创建标签，但注入的辅助函数还要引用 UIKit.UIView。
+    // 只在完整导入时追加辅助函数，跳过 UIKit 分析仍保留前面收集的 SwiftUI 位置。
     guard imports.contains(where: { $0.importKindSpecifier == nil && $0.path.trimmedDescription == "UIKit" }) else {
         result.skipped["noFullUIKitImport"] = 1
         return result

@@ -93,6 +93,8 @@ def app_settings(rows,c,provisioning=False):
             if (other.get("WRAPPER_EXTENSION") in ("app", "appex")
                     or other.get("PROVISIONING_PROFILE_REQUIRED") == "YES"):
                 raise Problem("Scheme 包含其他需签名产品，请使用独立 Scheme 或先准备好签名再普通安装")
+    # 名称转成 identifier 后，连字符和空格等差异可能消失。即使按原名只找到一个 App，
+    # 另一个 Target 若展开出相同的键，也会拿到下方 scoped_overrides 传入的链接参数。
     scope=b.get("LOOPLAB_SCOPE","")
     if (not re.fullmatch(r"[A-Za-z0-9_]+",scope)
             or sum(r.get("buildSettings",{}).get("LOOPLAB_SCOPE")==scope for r in rows)!=1):
@@ -143,6 +145,9 @@ def scoped_overrides(c,b,module,bootstrap,unsigned):
     """未命中时保留所有原值，尤其是 CocoaPods 的 -ObjC、框架名与每个依赖的签名策略。
     自动签名只给本人选择的应用，附属目标需要工程自己已有的签名配置。
     """
+    # 命令行上的 OTHER_LDFLAGS 会传给整个 Scheme。让 Xcode 在每个 Target 内先展开
+    # LOOPLAB_SCOPE，再查对应的 LL_LINK 变量。这里只给宿主的键填入两个目标文件，
+    # 其他键没有新增值，$(inherited) 则保留各自已有的链接参数。
     key=b["LOOPLAB_SCOPE"]
     args=[f'LL_LINK_{key}="{module}" "{bootstrap}"',
           'OTHER_LDFLAGS=$(inherited) $(LL_LINK_$(LOOPLAB_SCOPE))']

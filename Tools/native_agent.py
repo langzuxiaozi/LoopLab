@@ -151,6 +151,8 @@ def health(target, thread, message, ready=True):
 
 def deliver(server, target, sid, attempt):
     """每轮一条固定任务，记录服务本身的工具事件。只存动作名和状态，不存模型思考或附件副本。"""
+    # 同一批 sid 在确认领取失败后可能再次投递。attempt 在本地发起请求前就已生成，
+    # turn 要等服务响应才知道。按 attempt 保存记录，才能在响应丢失时追查这次投递。
     def trace(event):
         if event[0]=="mcp" and event[-1]==turn and event[1] in TOOLS:
             audit["events"].append(dict(tool=event[1],status=event[2],at=time.time()))
@@ -222,6 +224,8 @@ def deliver(server, target, sid, attempt):
                 return
         if b.get("state")!="closed" or b.get("owner")!=server.thread:
             raise Stopped("Codex 已返回，但批次未关闭，请检查专用服务记录，未重复派发")
+        # 线程可能正常结束却只返回了一段文字。除了本地批次确已交付，还要核对
+        # 这一回合实际完成过领取与答复，避免把别的回合留下的结果算到这次投递上。
         tools = {e.get("tool") for e in audit["events"] if e.get("status")=="completed"}
         if not {"quare_inbox_next","quare_inbox_resolve"}.issubset(tools):
             raise Stopped("缺少原生领取或提交事件，请核对本批运行记录")

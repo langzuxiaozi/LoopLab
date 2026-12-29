@@ -328,6 +328,8 @@ actor LoopStore {
         guard try all().contains(where: { $0.ticket.id == decision.id && !$0.trashPending && !$0.deleted })
         else { throw Failure.changed }
         let dir = try prepare()
+        // actor 能串行处理手机上的点击，Mac 仍可能在用户阅读时更新报告。
+        // 按轮号核对刚才看到的版本，避免把上一轮的「接受」提交给下一轮。
         guard let latest = record(decision.id, dir: dir), ["review", "answered"].contains(latest.state),
               latest.round?.number == decision.number, latest.decision == nil else { throw Failure.changed }
         let file = dir.appendingPathComponent("out/\(decision.id).\(decision.number).decision.json")
@@ -370,6 +372,8 @@ actor LoopStore {
         for item in records {
             guard let number = pendingRound(item, dir: dir), let latest = record(item.ticket.id, dir: dir),
                   pendingRound(latest, dir: dir) == number else { continue }
+            // 每一轮都与首次圈选的底图比较。若只比上一轮，连续几次小幅位移
+            // 各自都可能通过，最终画面却已偏离用户标注的位置。
             guard let before = image(item.ticket.id, round: nil) else {
                 let message = "原始截图不可读，请先检查标注原图。"
                 captureIssues[item.ticket.id] = (number, message)
@@ -377,6 +381,8 @@ actor LoopStore {
                 continue
             }
             let result = capture.assess(before: before, ticket: latest.ticket)
+            // confirmed 表示用户确认了预览，manualOnly 表示这项差异允许人工判断。
+            // 两者同时满足才能放行，页面错误、目标丢失等问题必须先回到正确画面。
             if let message = result.problem, !(confirmed && result.manualOnly) {
                 captureIssues[item.ticket.id] = (number, message)
                 if confirmed { throw Failure.mismatch(message) }

@@ -19,6 +19,8 @@ private final class LoopCoordinator: NSObject {
     func start() {
         guard !observing else { return }
         observing = true
+        // 工具可能晚于首个 Scene 激活，也可能早于第二个窗口出现。
+        // 先订阅后枚举可同时覆盖两种时序，重叠的事件由 attach 按 Scene 对象去重。
         NotificationCenter.default.addObserver(self, selector: #selector(activated(_:)),
                                                name: UIScene.didActivateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(disconnected(_:)),
@@ -174,6 +176,8 @@ private final class LoopHost: UIViewController {
     }
 
     func refresh(allowCapture: Bool) async {
+        // 主线程上的任务也会在 await 时让出执行权。若磁盘读取慢于轮询周期，
+        // 让下一次定时器跳过本轮，避免两次刷新交错执行页面恢复。
         guard !refreshing, let window = view.window, !window.isHidden else { return }
         if allowCapture && window.windowScene?.activationState != .foregroundActive { return }
         if LoopLaunch.viewport != nil {
@@ -195,6 +199,7 @@ private final class LoopHost: UIViewController {
             badge?.isHidden = count == 0
             badge?.text = count > 9 ? "9+" : "\(count)"
             // 绝大多数轮询只有小型 JSON 读取。仅有本次安装已回执的待验收请求才尝试复拍。
+            // 等待存储 actor 时用户可能刚打开编辑器，因此 await 前后都要检查 editor。
             if allowCapture, editor == nil, await LoopStore.shared.needsCapture(records), editor == nil, inbox?.isPreviewing != true,
                let hostWindow {
                 // 仅处理启动时指定的本地票据和当前安装。分页重启有独立进程，未请求的页面不抢焦点。

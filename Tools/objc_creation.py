@@ -37,6 +37,8 @@ def configured():
 
 
 def _is_view(cursor, c):
+    # 沿变量所指向的类查父类定义。只看到 @class 前向声明时可能拿不到父类，
+    # 这时即使类名以 View 结尾也不能断言它能作为 UIView 绑定。
     declaration = cursor.type.get_pointee().get_declaration()
     seen = set()
     while declaration and declaration.kind == c.CursorKind.OBJC_INTERFACE_DECL:
@@ -85,10 +87,14 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
     library = os.environ.get("LOOPLAB_LIBCLANG")
     if library and not c.Config.loaded:
         c.Config.set_library_file(library)
+    # 头文件搜索路径和宏定义会决定 Clang 看到哪段代码。此处只核对允许的参数形式，
+    # 漏传一个 -D 可能选中另一个条件分支且没有诊断，仍需按当前目标逐文件提供参数。
     _validate(arguments)
     filename = str(Path(filename).resolve())
     try:
         index = c.Index.create()
+        # 用真实文件名解析相对头文件，用 unsaved_files 固定主文件的字节快照，
+        # 让后面按 AST 偏移切出的语句和计算摘要的原文一致。详细预处理记录用于排查宏。
         tu = index.parse(filename, args=arguments, unsaved_files=[(filename, raw)],
                          options=c.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD)
     except Exception as error:
@@ -128,6 +134,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
             if len(children) != 2 or children[0].kind != c.CursorKind.MEMBER_REF_EXPR:
                 return
             var = children[0]
+            # _priceLabel 也可能是遮住同名实例变量的局部变量。沿引用找到声明，
+            # 再用下方的整句匹配排除属性写入等可能触发自定义 setter 的形式。
             if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
                 return
 
@@ -137,6 +145,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
             return
         begin, end = extent.start.offset, extent.end.offset
         if not local:
+            # 局部声明节点的范围包含分号，赋值表达式通常在右值处结束。把分号纳入
+            # 替换区间，紧凑写法才有足够空间容纳宏名，并保留原语句的结束位置。
             terminator = re.compile(rb"[ \t]*;").match(raw, end)
             if not terminator:
                 return
@@ -145,6 +155,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
         match = _SAFE.fullmatch(statement)
         if not match or bool(match["type"]) != local:
             return
+        # 二分找到从 begin 起的首个宏展开点，落在 [begin, end) 内就跳过。
+        # 末尾的文件长度充当哨兵。即使后面再没有宏，二分返回的下标仍然有效。
         if raw[raw.rfind(b"\n", 0, begin)+1:begin].strip() or macros[bisect_left(macros, begin)] < end:
             skip("macroOrContext")
             return
@@ -157,6 +169,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
         variable = match["name"].decode()
         if not local:
             locals_seen[owner, variable] += 1
+        # owner 是方法的 USR，同名局部变量可分属不同类或方法。结构键另区分局部变量
+        # 和实例变量。site 则绑定当前文件版本的语句起点，编辑器跳转时用变量名的偏移。
         identity = variable if local else "ivar:" + variable
         stable = _digest(f"{path}/{owner}/{identity}".encode())[:20].translate(_ID)
         site = _digest(f"objc-creation/{path}/{digest}/{begin}".encode())[:16]
@@ -182,6 +196,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
             owner = cursor.get_usr()
         if owner and kind == c.CursorKind.VAR_DECL:
             locals_seen[owner, cursor.spelling] += 1
+        # 创建宏会展开为多条语句。若接在没有花括号的 if 后面，只有第一条受条件控制，
+        # 绑定可能在对象尚未创建时执行，所以只接受花括号内直接列出的语句。
         if owner and parent == c.CursorKind.COMPOUND_STMT:
             inspect(cursor, owner)
         for child in cursor.get_children():
@@ -189,6 +205,8 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
                 visit(child, kind, owner)
 
     visit(tu.cursor)
+    # 计数包含同一方法内的局部声明和通过检查的实例变量赋值。先遍历再决定取舍，
+    # 否则先遇到的赋值会被当成唯一来源，漏掉后续分支中对同一变量的再次创建。
     accepted = []
     for owner, row in proposed:
         if locals_seen[owner, row[3]["token"]] == 1:

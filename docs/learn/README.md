@@ -48,7 +48,7 @@ flowchart TD
     I -->|退回一条| F
 ```
 
-跟读时可以同时打开三处代码。先在 [`instrument.transform`](../../Tools/instrument.py#L85-L139) 看 `site` 怎样写入标记和索引，再从 [`LLElement`](../../Shared/Wire.swift#L3-L13) 找出手机带回的字段，最后到 [`_exact`](../../Tools/source_locations.py#L93-L136) 看 Mac 如何重新验证。这个短键贯穿三处代码。只有结合具体安装和当前源码，才能把它解释成文件里的一个位置。
+跟读时可以同时打开三处代码。先在 [`instrument.transform`](../../Tools/instrument.py#L87-L151) 看 `site` 怎样写入标记和索引，再从 [`LLElement`](../../Shared/Wire.swift#L3-L15) 找出手机带回的字段，最后到 [`_exact`](../../Tools/source_locations.py#L100-L149) 看 Mac 如何重新验证。这个短键贯穿三处代码。只有结合具体安装和当前源码，才能把它解释成文件里的一个位置。
 
 ## 需要准备什么
 

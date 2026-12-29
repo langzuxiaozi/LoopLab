@@ -46,6 +46,8 @@ def save_bytes(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise Problem("拒绝覆盖符号链接")
+    # 临时文件放在目标目录，因为 os.replace 不能跨文件系统原子替换。退出 with 关闭文件后
+    # 才替换目录项。原子性只覆盖这一个文件，整组截图是否就绪还要看发送清单。
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         name = tmp.name
         tmp.write(data)
@@ -138,6 +140,8 @@ def exclusive(wait=0):
     HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder != HOME:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # 各进程锁定同一个长期存在的文件。若把锁加在会被 save_bytes 替换的 JSON 上，
+    # 另一个进程重新打开路径时会得到新的 inode，双方就可能同时进入写入区。
     with (folder / "owner.lock").open("a") as lock:
         deadline = time.monotonic() + wait
         while True:
@@ -186,6 +190,8 @@ def command(args, *, cwd=None, timeout=90, stdin=None, log=None, env=None, check
     """以独立进程组运行，超时和取消时终止本次创建的子进程。绝不拼接 shell 命令。"""
     args = [str(x) for x in args]
     try:
+        # start_new_session 让子进程成为新进程组的组长。下方 killpg 才能按它的 PID
+        # 通知同组的后代一起退出，同时避开启动本命令的工作台进程组。
         child = subprocess.Popen(args, cwd=cwd, start_new_session=True, env=env,
                                  stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)

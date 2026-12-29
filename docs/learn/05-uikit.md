@@ -38,7 +38,7 @@ flowchart TD
 
 ## 1. 先跑一次没有创建锚点的对照实验
 
-[同一页面的标题和按钮](../../Market/Market/ProductController.m#L28-L48) 都设置了 `accessibilityIdentifier`。我们只运行原有的 [Objective-C 显式 ID 变换](../../Tools/objc_sites.py#L87-L118)，看看单靠这条路径能找出什么。以下命令在仓库根目录执行，仅使用 Python 标准库和仓库代码。
+[同一页面的标题和按钮](../../Market/Market/ProductController.m#L28-L48) 都设置了 `accessibilityIdentifier`。我们只运行原有的 [Objective-C 显式 ID 变换](../../Tools/objc_sites.py#L89-L124)，看看单靠这条路径能找出什么。以下命令在仓库根目录执行，仅使用 Python 标准库和仓库代码。
 
 ```sh
 PYTHONPATH=Tools python3 - <<'PY'
@@ -81,9 +81,9 @@ lazy var subtitle: UILabel = {
 
 如果把创建语句搬到闭包外，构造时机会改变。如果在绑定处又写一遍 `UILabel()`，就会得到第二个从未显示过的标签。分析器和改写器分别解决这两个问题。
 
-1. [`lazyOwner`](../../Tools/Sites.swift#L211-L225) 从内部的 `let` 向外检查。它要求变量直接属于该闭包，末尾显式返回同名变量，闭包无显式签名且立即无参调用，外层是单个 `lazy` 属性。改成 `return other` 就失去了这条直接联系。普通事件回调不满足这些条件。
-2. [访问变量声明](../../Tools/Sites.swift#L234-L293)时，分析器把外层的 `lazy:subtitle`、类型和内部变量名放进所属路径。两个不同属性都使用局部名 `label` 时，外层属性名能区分它们。结果同时记录**变量名的范围**与**构造调用的范围**。前者供编辑器定位，后者供编译时改写。
-3. [`instrument.transform`](../../Tools/instrument.py#L99-L120) 在调用首尾各安排一次插入。原参数表达式保留在中间。下面是变换示意，短键已改成占位符。
+1. [`lazyOwner`](../../Tools/Sites.swift#L225-L241) 从内部的 `let` 向外检查。它要求变量直接属于该闭包，末尾显式返回同名变量，闭包无显式签名且立即无参调用，外层是单个 `lazy` 属性。改成 `return other` 就失去了这条直接联系。普通事件回调不满足这些条件。
+2. [访问变量声明](../../Tools/Sites.swift#L252-L312)时，分析器把外层的 `lazy:subtitle`、类型和内部变量名放进所属路径。两个不同属性都使用局部名 `label` 时，外层属性名能区分它们。结果同时记录**变量名的范围**与**构造调用的范围**。前者供编辑器定位，后者供编译时改写。
+3. [`instrument.transform`](../../Tools/instrument.py#L103-L130) 在调用首尾各安排一次插入。原参数表达式保留在中间。下面是变换示意，短键已改成占位符。
 
 ```swift
 let label = __llUIKitCreation(UILabel(), UILabel.self, "<site>", "<结构键>")
@@ -120,9 +120,9 @@ final class Screen {
 
 答案是零。这里的 `UILabel()` 调用了同名方法，返回之前创建的对象。即使检查 `title is UIView`，结果也是真的。如果每次调用都写入来源，`cached` 就会从真正的创建行漂移到 `title` 的赋值行。
 
-项目分三处限制这类误判。[同文件的名字遮蔽检查](../../Tools/Sites.swift#L187-L209)会保守跳过可疑的非限定调用。对于另一个文件中定义的方法，包装函数还要看传进来的 `UILabel.self` 能否通过 `UIView.Type` 检查，函数值无法通过。最后，运行时只允许第一次成功的创建绑定写入。前两步减少误绑，最后一步防止改写已有记录。它们没有实现完整的 Swift 类型解析，复杂重载仍需实际编译验证。
+项目分三处限制这类误判。[同文件的名字遮蔽检查](../../Tools/Sites.swift#L199-L223)会保守跳过可疑的非限定调用。对于另一个文件中定义的方法，包装函数还要看传进来的 `UILabel.self` 能否通过 `UIView.Type` 检查，函数值无法通过。最后，运行时只允许第一次成功的创建绑定写入。前两步减少误绑，最后一步防止改写已有记录。它们没有实现完整的 Swift 类型解析，复杂重载仍需实际编译验证。
 
-另外，`@inlinable` 函数体可能要交给调用模块使用，不能直接依赖文件私有的辅助函数。只写 `import class UIKit.UILabel` 也不保证辅助函数能引用 `UIKit.UIView`。可在[上下文判断](../../Tools/Sites.swift#L227-L232)和[导入与重名检查](../../Tools/Sites.swift#L301-L324)看到这些跳过条件。
+另外，`@inlinable` 函数体可能要交给调用模块使用，不能直接依赖文件私有的辅助函数。只写 `import class UIKit.UILabel` 也不保证辅助函数能引用 `UIKit.UIView`。可在[上下文判断](../../Tools/Sites.swift#L243-L250)和[导入与重名检查](../../Tools/Sites.swift#L320-L345)看到这些跳过条件。
 
 ## 3. Objective-C 为什么要区分局部变量和实例变量
 
@@ -135,16 +135,16 @@ final class Screen {
 | `self.priceLabel = [UILabel new];` | setter 可能有自定义行为 | 跳过 |
 | `UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:...];` | 带参数的初始化超出本实验支持范围 | 跳过 |
 
-只看下划线会把同名局部变量也算作实例变量。展开 [`inspect`](../../Tools/objc_creation.py#L111-L155) 可以看到检查顺序。局部声明必须只有一个 `VAR_DECL`。对赋值语句，代码先解开只有一个孩子的 `UNEXPOSED_EXPR`，这是 ARC 下可能出现的外层节点。再从二元表达式取左侧成员引用，最后看它引用了哪一类声明。
+只看下划线会把同名局部变量也算作实例变量。展开 [`inspect`](../../Tools/objc_creation.py#L117-L167) 可以看到检查顺序。局部声明必须只有一个 `VAR_DECL`。对赋值语句，代码先解开只有一个孩子的 `UNEXPOSED_EXPR`，这是 ARC 下可能出现的外层节点。再从二元表达式取左侧成员引用，最后看它引用了哪一类声明。
 
 ```python
 if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
     return
 ```
 
-这句话只能确认左侧的身份。右侧仍要通过单行语句、宏展开范围、构造类型和 UIView 继承关系等检查。带花括号的代码块还有一层作用。创建宏会展开为原语句、函数声明和绑定调用。如果把多条语句直接塞到无花括号的 `if` 后面，就可能让绑定跑到条件之外。因此[遍历器只从复合语句的直接子项进入](../../Tools/objc_creation.py#L179-L198)。
+这句话只能确认左侧的身份。右侧仍要通过单行语句、宏展开范围、构造类型和 UIView 继承关系等检查。带花括号的代码块还有一层作用。创建宏会展开为原语句、函数声明和绑定调用。如果把多条语句直接塞到无花括号的 `if` 后面，就可能让绑定跑到条件之外。因此[遍历器只从复合语句的直接子项进入](../../Tools/objc_creation.py#L193-L216)。
 
-再看[宏生成器](../../Tools/objc_creation.py#L201-L217)。它把原始声明留在原作用域，在后面追加一次 `LoopLabBindCreation`，传的是刚刚得到的变量。如果像普通多语句宏那样给新声明套上一层局部作用域，业务代码下一行就读不到 `price` 了。
+再看[宏生成器](../../Tools/objc_creation.py#L219-L235)。它把原始声明留在原作用域，在后面追加一次 `LoopLabBindCreation`，传的是刚刚得到的变量。如果像普通多语句宏那样给新声明套上一层局部作用域，业务代码下一行就读不到 `price` 了。
 
 ### 选做实验　查看 Clang 将要展开的宏
 
@@ -186,8 +186,8 @@ PY
 
 | 路径 | 宿主侧传什么 | 标注模块怎样接收 |
 | --- | --- | --- |
-| Objective-C | 对象指针及两个 C 字符串 | [`@_cdecl` 入口](../../Overlay/ObjCAnchor.swift#L37-L51)借用对象并读取字符串 |
-| Swift | `AnyObject` 及两个 `String` | [`@_silgen_name` 入口](../../Overlay/ObjCAnchor.swift#L53-L65)按双方约定的 Swift 调用方式接收 |
+| Objective-C | 对象指针及两个 C 字符串 | [`@_cdecl` 入口](../../Overlay/ObjCAnchor.swift#L43-L59)借用对象并读取字符串 |
+| Swift | `AnyObject` 及两个 `String` | [`@_silgen_name` 入口](../../Overlay/ObjCAnchor.swift#L61-L75)按双方约定的 Swift 调用方式接收 |
 
 OC 的 [ARC 与 MRC 转换](../../Tools/objc_sites.py#L44-L55)和 Swift 的 `takeUnretainedValue()` 配对使用。绑定函数在本次调用里借用视图，没有接管它的所有权。Swift 那条路径则要求两边的函数声明保持一致，单纯把符号名写成一样不能转换两套调用约定。
 
@@ -205,16 +205,16 @@ objc_setAssociatedObject(view, &creationKey, LLBinding(site, key),
 
 ## 5. 截图时再决定用哪条线索
 
-[采集逻辑](../../Overlay/Capture.swift#L271-L283)同时询问显式绑定和创建绑定。看起来 `creation?.identifier ?? view.accessibilityIdentifier` 把创建键放在了前面。真正的优先级藏在 [`loopLabCreation`](../../Overlay/ObjCAnchor.swift#L67-L73) 里。
+[采集逻辑](../../Overlay/Capture.swift#L279-L293)同时询问显式绑定和创建绑定。看起来 `creation?.identifier ?? view.accessibilityIdentifier` 把创建键放在了前面。真正的优先级藏在 [`loopLabCreation`](../../Overlay/ObjCAnchor.swift#L77-L85) 里。
 
 ```swift
 guard view.accessibilityIdentifier?.isEmpty != false,
       let info = objc_getAssociatedObject(view, &creationKey) as? LLBinding else { return nil }
 ```
 
-当业务 ID 非空时，`isEmpty` 返回 `false`，第一项检查就失败了。即使视图在初始化时绑定过创建信息，采集时也会用业务 ID。[显式绑定](../../Overlay/ObjCAnchor.swift#L28-L33)会比较保存时的 ID 和当前值，只有两者相同时才返回位置。若单元格复用后换了 ID，旧的显式位置不会冒充新商品的来源。
+当业务 ID 非空时，`isEmpty` 返回 `false`，第一项检查就失败了。即使视图在初始化时绑定过创建信息，采集时也会用业务 ID。[显式绑定](../../Overlay/ObjCAnchor.swift#L32-L39)会比较保存时的 ID 和当前值，只有两者相同时才返回位置。若单元格复用后换了 ID，旧的显式位置不会冒充新商品的来源。
 
-回到开头的价格。详情页只有一处价格时，可以提供创建位置，但跨安装仍需人工核对。列表有三张可见商品卡片时，三个价格对象可能来自同一行 `_priceLabel = [UILabel new];`。[采集器在选框排序前统计重复](../../Overlay/Capture.swift#L337-L353)，给这些记录保留来源并加上「UIKit · 重复实例」角色。即使只圈一张卡片，也无法只凭这行代码证明商品身份。[重新识别](../../Overlay/Capture.swift#L394-L405)会拒绝重复实例。
+回到开头的价格。详情页只有一处价格时，可以提供创建位置，但跨安装仍需人工核对。列表有三张可见商品卡片时，三个价格对象可能来自同一行 `_priceLabel = [UILabel new];`。[采集器在选框排序前统计重复](../../Overlay/Capture.swift#L347-L363)，给这些记录保留来源并加上「UIKit · 重复实例」角色。即使只圈一张卡片，也无法只凭这行代码证明商品身份。[重新识别](../../Overlay/Capture.swift#L404-L418)会拒绝重复实例。
 
 ## 实验与自测
 
@@ -232,7 +232,7 @@ python3 -m unittest discover -s Tests -p test_objc_creation.py -v
 <details>
 <summary>展开推理</summary>
 
-仅凭报告无法确定。代码分支可能没有执行，懒加载属性也可能从未读取。有些对象后来得到了业务 ID，有些调用在运行时被识别为工厂。反过来，一条列表创建语句也能运行多次。先查 [报告的统计口径](../../Tools/instrument.py#L221-L242)，再依次看运行时绑定、视图可见性与遮罩、重复实例判断。
+仅凭报告无法确定。代码分支可能没有执行，懒加载属性也可能从未读取。有些对象后来得到了业务 ID，有些调用在运行时被识别为工厂。反过来，一条列表创建语句也能运行多次。先查 [报告的统计口径](../../Tools/instrument.py#L239-L262)，再依次看运行时绑定、视图可见性与遮罩、重复实例判断。
 
 </details>
 

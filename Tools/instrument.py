@@ -54,6 +54,8 @@ def parse(root, texts, *, uikit=False, diagnostics=None):
     key = hashlib.sha256(source.read_bytes() + str(host).encode() + version.encode()).hexdigest()[:16]
     parser = root / ("sites-" + key)
     if not parser.is_file():
+        # 解析器在构建主机上运行。-I 让编译器找到模块，-L 让链接器找到库，
+        # -rpath 则把运行时查找路径写进解析器，编译成功并不保证启动时能加载同一套库。
         command(["xcrun","swiftc","-I",host,"-L",host,"-Xlinker","-rpath","-Xlinker",host,
                  "-warnings-as-errors",source,"-o",parser],timeout=120)
     if parser.is_symlink():
@@ -86,6 +88,8 @@ def transform(path, raw, sites, helper):
     """按升序字节位置单次拼接。保留原行数、注释、插值和原始 CRLF。
     每个安装的索引保留原文件的摘要；客户端传来的 site 在 Mac 上只能查本次索引。
     """
+    # 索引要指回编辑器里的原文。只在副本里添加辅助函数，原文摘要就不变，
+    # 但下方 _build_flags 计算的编译输入摘要会变，两种摘要不能互换。
     edits, index = [], {}
     digest = hashlib.sha256(raw).hexdigest()
     counts = Counter(_structure(r) for r in sites if "constructor" in r)
@@ -102,6 +106,8 @@ def transform(path, raw, sites, helper):
         word = record["owner"][-1] if creation else record.get("constructor", "accessibilityIdentifier")
         if not 0 <= start < end < arg <= len(raw) or raw[start:end] != word.encode():
             raise Problem("Swift 语法位置已失效，拒绝生成不可信的源码标记")
+        # SwiftUI 的 Marker.swift 把 stamp 拆成固定 16 位的 site 和供展示的行号。
+        # UIKit 入口直接收短键，行列留给 Mac 根据安装索引核对。
         token = stamps[start]
         stamp = token + str(record["line"])
         entry = dict(file=str(path),line=record["line"],column=record["column"],sha256=digest)
@@ -109,10 +115,14 @@ def transform(path, raw, sites, helper):
             finish = record["creationEnd"]
             if not arg < finish <= len(raw) or raw[finish-1:finish] != b")":
                 raise Problem("Swift UIKit 创建位置已失效")
+            # 在文件开头插入注释会改变 site。跨安装比较时另用声明路径和类型生成键，
+            # 不依赖原偏移。循环里每次执行仍会得到同一个键，不能据此辨认具体实例。
             material = json.dumps([str(path), record["owner"], record["creationType"]]).encode()
             key = "llswift." + hashlib.sha256(material).hexdigest()[:20].translate(
                 str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
             entry.update(language="swift", swiftAnchor="creation", token=word, parts=[key])
+            # 只在调用两端插入包装，保持原来的求值时机。附加的 .self 让运行时能够区分
+            # 真正的 UIKit 类型与同名工厂函数，单看返回值是否为 UIView 无法区分两者。
             edits.append((arg, arg, b"__llUIKitCreation("))
             callee = record.get("callee", record["creationType"])
             if not re.fullmatch(r"(?:UIKit\.)?UI[A-Za-z]+", callee):
@@ -134,6 +144,8 @@ def transform(path, raw, sites, helper):
                 key += f":{stamps[row]}:{parents[row]}"
             edits.append((arg, arg, f'.__ll6View("{stamp}", "{key}")'.encode()))
         else:
+            # 保留原方法名与首个实参之间的左括号和注释。在首个实参前插入 stamp，
+            # 原有插值仍只求值一次，__ll5ID 会同时用这个值设置业务 ID 和透明标记。
             entry["parts"] = record["parts"]
             edits.append((start, arg, b"__ll5ID" + raw[end:arg] + f'"{stamp}", '.encode()))
         index[token] = entry
@@ -150,6 +162,8 @@ def transform(path, raw, sites, helper):
     if any("creationType" not in r for r in sites):
         parts.append(helper)
     if any("creationType" in r for r in sites):
+        # 两组辅助函数都是文件私有的，必须追加到调用它们的同一份虚拟源码。
+        # 一个文件里多个构造调用共用一份定义，SwiftUI 与 UIKit 混写时则需要两组。
         parts.extend([b"\n", (ROOT / "Tools/UIKitMarker.swift").read_bytes()])
     return b"".join(parts), index
 
@@ -157,6 +171,8 @@ def transform(path, raw, sites, helper):
 def _parsed_views(folder, root, files=None, *, skipped=None):
     """限制一次送入 SwiftSyntax 的源码量。只解析 Swift，按路径排序使分批不影响映射摘要。"""
     batch, size = [], 0
+    # 先判断 files 是否来自宿主登记，再做旧版目录回退。否则一旦扫描得到文件，
+    # 仅靠环境变量就可能对未经成员核验的 Swift 文件启用创建定位。
     uikit = files is not None and os.environ.get("LOOPLAB_SWIFT_UIKIT_CREATION") == "1"
     if files is None:
         files = agent.sources(folder)
@@ -170,6 +186,8 @@ def _parsed_views(folder, root, files=None, *, skipped=None):
                 skipped[path].update(reasons)
         else:
             sites = parse(root, texts)
+        # Swift 端按输入顺序逐文件返回，空结果也要占位。zip 会静默截断较长的一侧，
+        # 缺一项就可能把后面所有文件的语法坐标配给前一个文件。
         if len(sites) != len(batch):
             raise Problem("Swift 解析结果不完整，拒绝错配定位")
         return zip(batch, sites)
@@ -220,6 +238,8 @@ def _compiler_paths(mapping, settings, digest):
 
 def _coverage(root, build, selected, languages, skipped, entries, outcome):
     """以启用语言的宿主文件数为分母，包括无构造语句和未配置 OC 参数的文件。"""
+    # 这里统计映射中的静态声明。一条声明可能从未执行，也可能在循环里创建一屏控件。
+    # complete 只说明映射阶段走完，编译、安装和运行时是否采用标记还要分别确认。
     hits = Counter(e["file"] for e in entries.values()
                    if e.get("swiftAnchor") == "creation" or e.get("objcAnchor") == "creation")
     files = {}
@@ -311,6 +331,8 @@ def _build_flags(folder, settings, root, build, selected, entries, skipped):
     _compiler_paths(mapping, settings, inputs_digest)
     # 旧索引是裸 site 字典。新格式显式标记版本，不允许缺少 parts 的新条目退回旧规则。
     save(root / "sources" / (build+".json"), dict(version=2, sites=entries))
+    # 历史标注按安装号回查上面的索引。本次编译只需一张当前映射表，name 保留
+    # 编译命令中的路径，external-contents 指向副本，避免把缓存路径当成源码位置。
     overlay = root / "swift-map.json"
     save(overlay,{"version":0,"use-external-names":False,"roots":mapping})
     scope = settings["LOOPLAB_SCOPE"]

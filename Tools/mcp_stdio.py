@@ -191,6 +191,8 @@ class Connection:
         if method == "ping":
             return {}
         if method == "initialize":
+            # 握手分两步。先协商协议版本和能力，等客户端发来 initialized 通知，
+            # receive 才把 ready 设为真。这样在客户端还没准备好时不会开始领取批次。
             version = params.get("protocolVersion")
             if self.version or type(version) is not str or not version:
                 invalid_params()
@@ -222,6 +224,8 @@ class Connection:
         """无 ID 的通知不得执行工具，避免无回复的写操作。客户端响应无需再回复。"""
         if type(message) is not dict or message.get("jsonrpc") != "2.0":
             return rpc_failure(None, -32600, "无效的 JSON-RPC 2.0 请求")
+        # 这里的 id 只负责把一次 JSON-RPC 请求和响应配对。断线重连后，
+        # 答复能否重放由 sends.resolve 核对业务参数 request_id 和批次归属。
         ident = message.get("id")
         method = message.get("method")
         if "method" not in message and ("result" in message or "error" in message):
@@ -283,6 +287,8 @@ def serve(incoming, outgoing):
                 connection = updates.refresh(connection)
                 response = connection.receive(request)
         if response is not None:
+            # stdio 以换行分隔消息。对端可能收到答复才发下一行，必须主动刷新缓冲区。
+            # 调试信息另写 stderr，否则客户端会把它当作下一条 JSON 消息。
             try:
                 payload = encode(response).encode("utf-8")
             except (TypeError, ValueError, RecursionError, OverflowError):

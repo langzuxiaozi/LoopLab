@@ -96,6 +96,8 @@ def main(args):
         if args.op in projects.WRITES:
             with exclusive(wait=8):
                 added = projects.update(args)
+        # 修改和返回最新目录分两步完成。到这里写锁已释放，读取目录失败也可能已经
+        # 成功登记了工程。界面应先刷新确认，直接重发原操作可能把同一项处理两次。
         try:
             print(json.dumps(projects.catalog(added),ensure_ascii=False,allow_nan=False))
         except (Problem, OSError, ValueError, KeyError) as error:
@@ -143,6 +145,8 @@ def main(args):
             name = args.target or (source.get("target","") if scheme == source.get("scheme") else "")
             c=dict(project=str(path.parent),container=str(path),target=name,platform="device",
                    scheme=scheme,device="",team="")
+            # 先让 Xcode 展开所选 Scheme 的设置。一个工作区可能包含多个 App，
+            # 先确定实际的 Bundle ID 和 Target，再决定能否沿用之前保存的源码范围。
             b=settings(c,unsigned=True)
             c.update(bundle=b["PRODUCT_BUNDLE_IDENTIFIER"],target=b["TARGET_NAME"])
             # 显式源码范围、已保存的同目标或 App 同名子目录才能用于生成编译映射。
@@ -161,6 +165,8 @@ def main(args):
                 raise Problem("已切换工程或设备，请刷新后重试")
             queue = Queue(Target(selected))
             if queue.mcp.get("active"):
+                # 上次进程可能在安装成功后、登记结果前退出。先查安装回执再处理新命令，
+                # 防止把已经交付的源码当成待修复任务，或重复覆盖设备上的开发包。
                 from sends import recover_install
                 recover_install(queue)
             if args.op == "release-session":

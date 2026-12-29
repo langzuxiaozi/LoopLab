@@ -53,6 +53,8 @@ def write_header(root, entries, digest, creation_definitions=None):
 #define LOOPLAB_OBJC_VIEW_PTR(v) ((const void *)(v))
 #endif
 """)
+    # 先执行原赋值，再让 Swift 从视图读回当前 ID。复用单元格换了 ID 时，
+    # 采集器可以拿保存的值和当前值比对。__bridge 只借用对象，Swift 侧不接管所有权。
     # 只在真正执行定位语句时使用绑定入口。原始右值求值一次，外层 if/else 仍只包含一条语句。
     content.extend(b"#define LOOPLAB_OBJC_SET_AND_BIND(v, value, site) do { "
                    b"extern void LoopLabBindView(const void *, const char *) LOOPLAB_OBJC_BIND_SYMBOL; "
@@ -85,6 +87,8 @@ def write_header(root, entries, digest, creation_definitions=None):
 
 
 def transform(path, raw):
+    # 独立成行的赋值也可能落在多行注释中。匹配结果和忽略区间都按偏移递增，
+    # 只向前移动区间游标即可排除这些假命中，不必为每条语句重扫整个文件。
     spans = iter(_IGNORED.finditer(raw))
     token = next(spans, None)
     entries, mapped = {}, None
@@ -112,6 +116,8 @@ def transform(path, raw):
         mapped[begin:end] = replacement
         line += raw.count(b"\n",previous,begin)
         previous = begin
+        # site 用语句起点区分记录，列号指向 accessibilityIdentifier 这个词。动态标识
+        # 只记录固定前缀和空后缀，实际商品编号要等到单元格配置时才能读到。
         column = match.start("member") - match.start() + 1
         parts = [match["literal"].decode()] if match["literal"] else [match["prefix"].decode(), ""]
         entries[site] = dict(file=str(path), line=line, column=column, sha256=digest, parts=parts, language="objc")
@@ -120,6 +126,8 @@ def transform(path, raw):
 
 def maps(folder, files, out, entries, mapping, digest, *, ast_arguments=None, creation_definitions=None, skipped=None):
     count = 0
+    # 迭代宿主清单，再按相对路径取解析参数。参数文件不能借机增加新的编译成员，
+    # 未提供参数的 .m 文件仍可走原有显式 ID 路径。
     for path in sorted(files):
         if path.suffix != ".m":
             continue
@@ -131,6 +139,8 @@ def maps(folder, files, out, entries, mapping, digest, *, ast_arguments=None, cr
         if ast_arguments is not None and str(path) in ast_arguments:
             import objc_creation
             try:
+                # 把原文交给 Clang。若传入上面的 content，显式 ID 已变成宏调用，
+                # 此时宏头还没生成，解析器可能连原本合法的赋值都无法理解。
                 changed, creations, definitions = objc_creation.transform(
                     path, raw, folder / path, ast_arguments[str(path)], skipped=reasons)
             except Problem:

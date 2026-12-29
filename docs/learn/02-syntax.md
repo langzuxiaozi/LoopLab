@@ -45,7 +45,7 @@ CodeBlockItem
     arguments → .headline
 ```
 
-[SwiftSyntax 访问器](../../Tools/Sites.swift#L133-L152)从代码块中的独立调用开始，循环取出成员访问的 `base`。这是源码节选。
+[SwiftSyntax 访问器](../../Tools/Sites.swift#L143-L164)从代码块中的独立调用开始，循环取出成员访问的 `base`。这是源码节选。
 
 ```swift
 var root = expression
@@ -56,17 +56,17 @@ while let member = root.calledExpression.as(MemberAccessExprSyntax.self) {
 }
 ```
 
-`root` 逐层回到 `Text`，`expression` 仍然指向最外层。前者给出定位用的词，后者给出追加修饰符的位置。接下来要核对[所属声明和容器](../../Tools/Sites.swift#L54-L131)。在要求具体 `Text` 类型的赋值或拼接中插入返回 `some View` 的修饰符，可能让合法代码无法通过类型检查。
+`root` 逐层回到 `Text`，`expression` 仍然指向最外层。前者给出定位用的词，后者给出追加修饰符的位置。接下来要核对[所属声明和容器](../../Tools/Sites.swift#L58-L141)。在要求具体 `Text` 类型的赋值或拼接中插入返回 `some View` 的修饰符，可能让合法代码无法通过类型检查。
 
-遇到显式 ID 就停止合成。`.visitChildren` 仍允许[另一段访问逻辑](../../Tools/Sites.swift#L154-L170)处理原来的修饰符。[identifierParts](../../Tools/Sites.swift#L26-L42) 接受受限字面量或单个简单插值，记录静态部分。对于 `.accessibilityIdentifier(idFromServer)`，既不执行变量取值，也不把它当作无 ID 元素来覆盖。
+遇到显式 ID 就停止合成。`.visitChildren` 仍允许[另一段访问逻辑](../../Tools/Sites.swift#L166-L182)处理原来的修饰符。[identifierParts](../../Tools/Sites.swift#L30-L46) 接受受限字面量或单个简单插值，记录静态部分。对于 `.accessibilityIdentifier(idFromServer)`，既不执行变量取值，也不把它当作无 ID 元素来覆盖。
 
 ## 2. SwiftParser 和 Python 之间传的是什么
 
-[parse](../../Tools/instrument.py#L43-L68) 通过 `xcrun` 找到当前 Swift 工具链，从它的 `lib/swift/host` 加载 SwiftParser 和 SwiftSyntax。辅助程序缓存键包含解析程序源码、工具链路径和版本。业务 App 无需链接语法库。[批处理入口](../../Tools/instrument.py#L157-L192)按文件分批送入文本，避免每个文件都启动一次进程。
+[parse](../../Tools/instrument.py#L43-L70) 通过 `xcrun` 找到当前 Swift 工具链，从它的 `lib/swift/host` 加载 SwiftParser 和 SwiftSyntax。辅助程序缓存键包含解析程序源码、工具链路径和版本。业务 App 无需链接语法库。[批处理入口](../../Tools/instrument.py#L171-L210)按文件分批送入文本，避免每个文件都启动一次进程。
 
-[collect](../../Tools/Sites.swift#L301-L337) 用 `Parser.parse(source:)` 生成保留源码细节的语法树。有语法错误就跳过该文件。导入 SwiftUI 时运行第一组访问器，启用 UIKit 实验后再检查完整的 `import UIKit` 和辅助函数命名冲突。两组访问器可以处理同一个文件。
+[collect](../../Tools/Sites.swift#L320-L358) 用 `Parser.parse(source:)` 生成保留源码细节的语法树。有语法错误就跳过该文件。导入 SwiftUI 时运行第一组访问器，启用 UIKit 实验后再检查完整的 `import UIKit` 和辅助函数命名冲突。两组访问器可以处理同一个文件。
 
-返回的 [Site](../../Tools/Sites.swift#L7-L24) 是一组坐标和声明信息。读写两端要对字段含义达成一致。
+返回的 [Site](../../Tools/Sites.swift#L7-L28) 是一组坐标和声明信息。读写两端要对字段含义达成一致。
 
 | 场景 | `[start, end)` 指向 | `argument` 指向 |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ while let member = root.calledExpression.as(MemberAccessExprSyntax.self) {
 | SwiftUI 显式 ID | `accessibilityIdentifier` | 第一个实参开头 |
 | Swift UIKit 创建 | `price` 等变量名 | 初始化调用开头，另有 `creationEnd` 指向右括号之后 |
 
-偏移从 0 开始，行和列从 1 开始。偏移和列按 UTF-8 字节计算。[transform](../../Tools/instrument.py#L99-L120) 在原始字节上再核对 `raw[start:end]` 和预期的名字。文件变了或坐标单位错了，都可能让这项检查失败。
+偏移从 0 开始，行和列从 1 开始。偏移和列按 UTF-8 字节计算。[transform](../../Tools/instrument.py#L103-L130) 在原始字节上再核对 `raw[start:end]` 和预期的名字。文件变了或坐标单位错了，都可能让这项检查失败。
 
 例如对 `24a0dec` 版本的 [Voyage 主示例](../../Voyage/Voyage/JournalView.swift#L375-L379)实际运行解析器，杭州标题在第 376 行第 21 列，`[19384, 19388)` 正好是四个字节的 `Text`，插入点为 19420。顺着 `owner` 从里向外读，依次是 `HStack`、`VStack`、`NavigationStack`、`body`、`TravelGuide`。第 378 行的数量标题也走这条路径，说明单靠容器路径还无法区分两个相邻的同类控件。第 4 章使用[多页练习快照](../../Tests/Fixtures/Pages/JournalView.swift#L374-L378)，相同标题在第 375 行。两份文件的字节偏移不能混用。
 
@@ -98,8 +98,8 @@ class Page {
 
 对 SwiftSyntax 来说，两个初始化表达式都是函数调用。只检查返回值是否为 `UIView` 会把工厂调用也认作创建位置。实现有三层保护。
 
-1. [记录同名声明](../../Tools/Sites.swift#L187-L209)。收集本文件中 `func`、`let`、`typealias` 等关键字后面的名字。遇到未限定的 `UILabel()` 且表里有 `UILabel`，记为 `shadowedType`。这是全文件级的保守检查，同名声明即使在另一个类中也可能触发。
-2. [检查变量所在上下文](../../Tools/Sites.swift#L234-L291)。只接纳白名单中的调用和独立绑定。沿父节点记录类型、方法、初始化器与变量名，同一路径的重名候选全部放弃。条件编译块、访问器、宏展开和普通闭包会被排除。[lazy 闭包例外](../../Tools/Sites.swift#L211-L225)要求立即调用，最后直接返回刚声明的 `let` 常量。
+1. [记录同名声明](../../Tools/Sites.swift#L199-L223)。收集本文件中 `func`、`let`、`typealias` 等关键字后面的名字。遇到未限定的 `UILabel()` 且表里有 `UILabel`，记为 `shadowedType`。这是全文件级的保守检查，同名声明即使在另一个类中也可能触发。
+2. [检查变量所在上下文](../../Tools/Sites.swift#L252-L310)。只接纳白名单中的调用和独立绑定。沿父节点记录类型、方法、初始化器与变量名，同一路径的重名候选全部放弃。条件编译块、访问器、宏展开和普通闭包会被排除。[lazy 闭包例外](../../Tools/Sites.swift#L225-L241)要求立即调用，最后直接返回刚声明的 `let` 常量。
 3. [生成的辅助函数](../../Tools/UIKitMarker.swift#L5-L11)同时收到调用结果和 `UILabel.self`。其他文件的同名函数可能躲过第一层。若名字解析成函数值，就无法通过元类型检查。
 
 ```swift
@@ -109,22 +109,22 @@ if constructor is UIKit.UIView.Type, let view = value as? UIKit.UIView {
 return value
 ```
 
-泛型函数返回原值，调用端只求值一次。[绑定函数](../../Overlay/ObjCAnchor.swift#L53-L73)还会保留已有创建记录，读取时优先尊重业务 ID。这些防护没有完成整个 Swift 模块的重载解析。额外引入的 `.self` 能否在真实工程中无歧义地编译，仍需宿主构建确认。
+泛型函数返回原值，调用端只求值一次。[绑定函数](../../Overlay/ObjCAnchor.swift#L61-L85)还会保留已有创建记录，读取时优先尊重业务 ID。这些防护没有完成整个 Swift 模块的重载解析。额外引入的 `.self` 能否在真实工程中无歧义地编译，仍需宿主构建确认。
 
 ## 4. OC 为什么多要一份编译参数
 
 [Market 网格](../../Market/Market/MarketGridController.m#L15-L24)里写着 `_priceLabel = [UILabel new];`。下划线只是命名惯例。若同名局部变量遮住了实例变量，两份源码的赋值语句可以完全相同。这里需要知道左值实际引用的声明。
 
-libclang 把一份 `.m` 文件连同头文件、宏定义、语言模式等编译上下文解析成翻译单元。抽象语法树（AST）上的游标可用于访问节点类型、引用目标和源码范围。[解析入口](../../Tools/objc_creation.py#L58-L103)检查传入选项，按当前字节快照解析，同时记录宏展开。出现错误级诊断就停止。参数来自手工准备的文件级清单，SDK 搜索路径、宏、ARC 模式必须与目标构建相符。参数合法只能说明格式可接受，缺失某个 `-D` 也可能悄悄选中不同的条件分支。
+libclang 把一份 `.m` 文件连同头文件、宏定义、语言模式等编译上下文解析成翻译单元。抽象语法树（AST）上的游标可用于访问节点类型、引用目标和源码范围。[解析入口](../../Tools/objc_creation.py#L60-L109)检查传入选项，按当前字节快照解析，同时记录宏展开。出现错误级诊断就停止。参数来自手工准备的文件级清单，SDK 搜索路径、宏、ARC 模式必须与目标构建相符。参数合法只能说明格式可接受，缺失某个 `-D` 也可能悄悄选中不同的条件分支。
 
-[visit](../../Tools/objc_creation.py#L179-L198) 以方法的 USR（Clang 生成的声明标识）划分归属，只把本文件中复合语句的直接子项交给 [inspect](../../Tools/objc_creation.py#L111-L156)。局部声明要求只有一个 `VAR_DECL`。赋值则剥开 ARC 可能加入的单子节点包装，要求二元运算的左侧是成员引用。关键判断如下。
+[visit](../../Tools/objc_creation.py#L193-L216) 以方法的 USR（Clang 生成的声明标识）划分归属，只把本文件中复合语句的直接子项交给 [inspect](../../Tools/objc_creation.py#L117-L168)。局部声明要求只有一个 `VAR_DECL`。赋值则剥开 ARC 可能加入的单子节点包装，要求二元运算的左侧是成员引用。关键判断如下。
 
 ```python
 if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
     return
 ```
 
-随后才检查单行文本形状、宏范围、变量名、构造类名和 [UIView 继承链](../../Tools/objc_creation.py#L39-L55)。允许的形式限于直接 `new` 或 `alloc/init`。网格中的 `initWithArrangedSubviews:` 不在范围内。方法内同名计数不唯一时也跳过。即使为 `price` 找到了创建语句，也不能推断最后一次修改 `price.textColor` 的位置。
+随后才检查单行文本形状、宏范围、变量名、构造类名和 [UIView 继承链](../../Tools/objc_creation.py#L39-L57)。允许的形式限于直接 `new` 或 `alloc/init`。网格中的 `initWithArrangedSubviews:` 不在范围内。方法内同名计数不唯一时也跳过。即使为 `price` 找到了创建语句，也不能推断最后一次修改 `price.textColor` 的位置。
 
 ## 动手实验　复现中文偏移和同名遮蔽
 

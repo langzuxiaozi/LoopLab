@@ -88,6 +88,8 @@ def confirmed_reflow(ticket, proof):
     if not size or not valid_rect(a) or not valid_rect(b):
         return False
     width, height = map(int, size.groups())
+    # 例如标签换行多占了 20 点，滚动范围也应多出约 20 点。先把归一化矩形换回点，
+    # 再核对左上角、宽度及两个高度差，避免把其他区域的增高也解释成这段文字换行。
     # UIKit 的尺寸以点为单位，滚动范围为整数。最多容忍一个点的取整误差。
     return (all(abs(a[i] - b[i]) * scale <= 1 for i, scale in enumerate((width, height, width))) and
             abs((b[3] - a[3]) * height - (now["extent"] - old["extent"])) <= 1)
@@ -99,6 +101,8 @@ def plan(config, fixing):
     仅处理本次有完整票据的修复，避免把问答、旧包或其他 App 混入导航计划。
     不向进程传入未经登记的路由。通用位置只以首条本机票据的 UUID 作为引用。
     """
+    # 字典保留首次插入顺序。按时间遇到列表、详情、列表时，只需依次打开两页，
+    # 但两条列表标注都要留在 ids 中，advance 会逐条核对是否已在这一页完成复拍。
     groups = {}
     for item in sorted(fixing, key=lambda x: x["ticket"].get("created", 0)):
         ticket = item["ticket"]
@@ -180,6 +184,8 @@ def advance(queue, build):
             stack = (row["ticket"].get("viewport") or {}).get("stack")
             if stack and page["ids"][0] == row["ticket"]["id"] and proof.get("restoredLayers") != len(stack) - 1:
                 return stop("原页面已匹配，但未验证完整的自动跳转")
+            # 用户自己走到正确页面也能拍到对比图。只有首次确认这页时能对上启动目标，
+            # 才能继续自动重启换页，否则下一次 reopen 可能打断用户正在进行的操作。
             if len(pages) > 1 and not page.get("verifiedAt") and (
                     not valid_id(proof.get("launchID")) or proof.get("launchBrowse") != page["browse"]
                     or proof.get("launchViewport") != (None if page["browse"] else page["ids"][0])):

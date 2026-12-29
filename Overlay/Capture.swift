@@ -88,6 +88,8 @@ struct LoopCapture {
                 if parent != nil { parent = nil; break }
                 parent = index
             }
+            // 例如 guide.place. 加空的地点 ID 仍是非空字符串。长度要严格超过静态部分，
+            // 并与构建端用同一单位计数。组合字符的 Unicode 标量数可能大于 Swift 的字符数。
             guard let parent, counts[elements[parent].identifier] == 1,
                   elements[parent].identifier.unicodeScalars.count > ref.staticLength else {
                 elements[i].role = Element.repeatedRole
@@ -99,6 +101,8 @@ struct LoopCapture {
                 keys[parent] = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
             }
             if let key = keys[parent] {
+                // 前半段区分同一卡片的标题和说明，后半段区分不同地点的同一标题模板。
+                // 列表倒序时位置会变，业务 ID 相同的地点仍能得到相同的后缀。
                 elements[i].identifier += "." + key
                 counts[elements[i].identifier, default: 0] += 1
             }
@@ -144,6 +148,8 @@ struct LoopCapture {
     }
 
     func targets(around mark: CGRect) -> [LLElement]? {
+        // rect 来自窗口，image.size 也以点计。若用 CGImage 的像素宽高做分母，
+        // 复拍时按点还原选框就会向左上角缩小，偏差还会随截图降采样比例变化。
         let size = image.size
         let items = ranked(around: mark).map { e in
             LLElement(identifier: e.identifier, label: e.label, role: e.role,
@@ -250,6 +256,8 @@ struct LoopCapture {
             foreground = front
             if let view = node as? UIView {
                 guard !view.isHidden, view.alpha > 0.01, view.window === window || view === window else { continue }
+                // frame 属于父视图坐标系。将自身 bounds 一次换到窗口坐标，
+                // 才能把嵌套滚动造成的位移、祖先的裁剪区和用户的笔迹放在一起比较。
                 let rect = view.convert(view.bounds, to: window)
                 if view === modal { foreground = true }
                 if view.clipsToBounds || view is UIScrollView {
@@ -271,6 +279,8 @@ struct LoopCapture {
                 let redacted = view is UITextField || view is UITextView
                 // 只有独立无障碍元素才读取 label，避免父容器将敏感子节点拼接成一个标题。
                 #if LOOPLAB_TARGET_SCOPE
+                // loopLabCreation 只在业务 ID 为空时返回值。即使某个业务 ID 恰好以
+                // llswift. 开头，也要根据真实关联记录决定角色，避免错误地要求手动复拍。
                 let binding = redacted ? nil : loopLabSite(view)
                 let creation = redacted ? nil : loopLabCreation(view)
                 #else
@@ -398,6 +408,9 @@ struct LoopCapture {
         let r = ticket.rect
         let area = CGRect(x: r[0] * image.size.width, y: r[1] * image.size.height,
                           width: r[2] * image.size.width, height: r[3] * image.size.height)
+        // 改一行注释也会改变文件摘要，重建后同一声明的 site 可能已经变化。
+        // 因此比对标识与创建角色，原先有 site 的目标仍须提供新 site，
+        // 由 Mac 用本轮安装的索引核实它与标识是否对应。
         return ranked(around: area).first {
             $0.role != Element.repeatedRole && $0.role != LLElement.repeatedUIKitRole && $0.identifier == primary.identifier &&
             $0.role.hasPrefix(LLElement.creationPrefix) == primary.role.hasPrefix(LLElement.creationPrefix) &&
@@ -441,6 +454,8 @@ struct LoopCapture {
               label.rect.width > 0, label.rect.height > 0 else { return nil }
         let width = image.size.width, height = image.size.height
         let a = target.rect
+        // 若只有这一段多换了一行，标签左上角和宽度应保持不变，增加的高度
+        // 应能解释整个滚动范围的增量。再插入一张卡片通常就不满足最后一项了。
         guard width > 0, height > 0, a.allSatisfy({ (0...1).contains($0) }),
               abs(label.rect.minX - a[0] * width) <= 1, abs(label.rect.minY - a[1] * height) <= 1,
               abs(label.rect.width - a[2] * width) <= 1,
@@ -529,6 +544,8 @@ struct LoopCapture {
             return Assessment(problem: "读取画面失败，请重试复拍。")
         }
         let r = ticket.rect
+        // 标题改色或换文案后，最应该变化的正是选区。略微外扩再排除，
+        // 只用周围内容判断是否回到原页面，修改效果留给用户对照原图验收。
         let blocked = CGRect(x: r[0], y: r[1], width: r[2], height: r[3]).insetBy(dx: -0.015, dy: -0.015)
         var similar = 0, compared = 0, edges = 0, matchingEdges = 0
         for y in 1..<h {
@@ -541,6 +558,8 @@ struct LoopCapture {
                 let diff = abs(Int(old[i]) - Int(now[i]))
                 compared += 1
                 if diff < 25 { similar += 1 }
+                // 两页都有大块白底时，平均相似率可能很高。另取原图中与左侧或上方
+                // 明暗反差大的点，检查新图在这些位置的灰度，额外核实文字与轮廓是否对齐。
                 if max(abs(Int(old[i]) - Int(old[i-1])), abs(Int(old[i]) - Int(old[i-w]))) >= 22 {
                     edges += 1
                     if diff < 30 { matchingEdges += 1 }

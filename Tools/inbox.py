@@ -128,6 +128,8 @@ def claim(q, a, session):
         raise Refused("otherAgentChosen", "当前项目未启用 Codex")
     sid = a.get("send_id")
     batch = active(q)
+    # 例如首批通知迟到时，第二批可能已经在排队。带编号的领取只能回看指定批次，
+    # 若继续向下执行，就可能把第二批的标注交给处理首批的会话。
     if sid and (not batch or batch["id"] != sid):
         if sid not in m.get("batches", {}):
             return dict(state="sendGone", line="原批次已不可用"), []
@@ -142,6 +144,8 @@ def claim(q, a, session):
     if batch and batch["owner"] and batch["owner"] != session and not takeover:
         raise Refused("busy", "另一会话正在处理这一批次")
     if a.get("build_fixed"):
+        # 同一批可能连续构建失败。用本次失败编号排除迟到的重试。修完编译错误后
+        # 再检查一次差异，防止答复中列出的文件已被整个还原，仍沿用旧结果交付。
         if (not sid or not batch or batch["state"] != "buildFailed" or batch["owner"] != session
                 or a["build_fixed"] != batch.get("buildFailureID")):
             raise Refused("revisionChanged", "构建失败记录已经变化")
@@ -236,6 +240,8 @@ def dispatch(name, args, session):
         try:
             return locked_dispatch(name, op, args, session)
         except ApprovalRequired as request:
+            # 异常退出 locked_dispatch 时已经释放写锁。若弹窗一直持锁，手机端决定
+            # 就无法同步过来。确认后还需重新加锁，对照窗口打开时的快照再执行。
             return confirm_review(request, session)
     except Refused as exc:
         return dict(state=exc.code, code=exc.code, line=str(exc), retryable=exc.retry), []

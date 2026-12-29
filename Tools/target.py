@@ -209,6 +209,8 @@ class Target:
             ledger = read(self.root / "transfer.json", {})
             if ledger.get("build") != booted or ledger.get("identity") != attempt["identity"]:
                 return None
+        # installed.json 跟随最新启动的安装，receipts 则按安装号保留历史。新包覆盖旧包后，
+        # Queue.sync 仍要查旧回执，才能确定手机上保留的标注确实来自当前工程和设备。
         if active.get("id") != booted:
             save(self.root / "receipts" / (booted + ".json"), attempt)
             save(self.root / "installed.json", attempt)
@@ -451,6 +453,8 @@ def compile_overlay(c, root, build, product, provisioning=False, unsigned=False)
     paths = navigation.routes(c, root)
     rules = ", ".join(json.dumps(k) + ": " + json.dumps(v) for k,v in registration.get("events",{}).items())
     events = "    static let eventRules: [String: [String]] = [" + (rules or ":") + "]\n" if registration else ""
+    # 把本次编号编入标注模块。覆盖安装可能沿用原来的数据容器，若从容器里读取编号
+    # 再原样回传，旧进程也能给新安装写回执。这里的常量随实际启动的代码一起变化。
     template = ('// 仅本次开发构建使用。\n' +
                 'enum LoopBuild {\n    static let id = "' + build + '"\n' +
                 events + navigation.swift(paths, navigation.tab_hosts(root) if paths else []) +
@@ -482,6 +486,8 @@ def compile_overlay(c, root, build, product, provisioning=False, unsigned=False)
              ROOT / "Shared/Wire.swift", source, *swift], timeout=150, log=root / "overlay.log")
     command(["xcrun", "clang", "-fobjc-arc", "-fmodules", "-isysroot", sdkpath, "-target", target,
              "-Wall", "-Werror", "-c", ROOT / "Tools/Bootstrap.m", "-o", obj])
+    # 两种设置在不同阶段生效。链接选项把启动代码和标注窗口带进宿主，
+    # 源码映射让编译器在业务控件处生成定位标记。没有可标记的声明时仍要链接窗口。
     args = build_args(c,derived,unsigned)
     args += scoped_overrides(c,b,module,obj,unsigned)
     args += instrument.swift_flags(c,b,root,build)

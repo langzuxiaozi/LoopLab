@@ -122,6 +122,8 @@ enum LoopPosition {
             guard !(view is UITextView), list.bounds.height > 1, list.bounds.width > 1,
                   list.zoomScale == 1 else { continue }
             let insets = list.adjustedContentInset
+            // 顶端静止时 contentOffset.y 通常等于 -insets.top。把顶端平移到 0 后，
+            // 最大偏移量就等于内容高度减去可视高度，可视高度要扣除上下两侧的 inset。
             let height = list.contentSize.height - list.bounds.height + insets.top + insets.bottom
             guard height > 1 else { continue }
             let y = list.contentOffset.y + insets.top
@@ -236,6 +238,8 @@ enum LoopPosition {
                 // 因此直接比较实测相对位置，与 observe 的取整顺序始终一致。
                 let current = list.view.bounds.minY + insets.top
                 guard (row.top - current).rounded() != CGFloat(y) else { return false }
+                // 反解 observe 保存的相对坐标。若原行在视口顶端下方 40 点，
+                // 前面新增 100 点内容后，视口也要向下移 100 点才能保留这 40 点。
                 desired = row.top - CGFloat(y)
             } else {
                 // 虚拟化列表的远处单元格尚未创建，仅在滚动范围不变时允许先回原始位置，

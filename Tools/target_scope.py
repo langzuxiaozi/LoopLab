@@ -90,6 +90,8 @@ class Project:
             raise Problem("无法唯一确认所选 App Target")
         return ids[0]
 
+    # 工程导航器里的文件未必参与构建。沿 Target → 构建阶段 → PBXBuildFile 查归属。
+    # 例如 Sources 阶段列出的是构建记录，取出它的 fileRef 才能去 self.refs 查磁盘路径。
     def records(self, tid, phases, *, unfiltered=False):
         for phase in self.targets[tid].get("buildPhases", []):
             part = self.objects[phase]
@@ -112,6 +114,8 @@ class Project:
             if tid in reached:
                 continue
             reached.add(tid)
+            # 工程既可以显式声明依赖 Target，也可以在链接阶段引用它的产物。后者需要先通过
+            # productReference 反查生产它的 Target，只读 dependencies 会漏掉这类本地库。
             edges = {self.products.get(row.get("fileRef")) for row in self.linked(tid)}
             for key in self.targets[tid].get("dependencies", []):
                 edge = self.objects[key]
@@ -137,6 +141,8 @@ class Project:
             start = folder if folder.is_relative_to(directory) else directory
             if any(map(common.excluded_directory, start.relative_to(folder).parts)):
                 continue
+            # 同一个同步目录可能被多个 Target 使用，但成员例外按 Target 生效。例外里的路径
+            # 相对同步组根目录，即使授权目录更深，也不能改用起点 start 去拼。
             excluded = set()
             for key in self.objects[group].get("exceptions", []):
                 exc = self.objects[key]
@@ -181,6 +187,8 @@ def membership(project, target, folder, candidates, bridging=None):
     graph = Project(project)
     selected = graph.application(target)
     exclusive = graph.members(selected, folder, candidates, bridging=bridging)
+    # 收集所选产品的构建记录时跳过带平台过滤条件的项。枚举其他产品时保留这些项，
+    # 否则共享文件可能因为某个过滤条件被漏掉，最后被当作本 App 独有。
     for tid in graph.targets.keys() - {selected}:
         exclusive.difference_update(graph.members(tid, folder, candidates, other=True))
     allowed = sorted(str(p.relative_to(folder)) for p in exclusive)
@@ -254,6 +262,8 @@ def scoped_sources(c, *, app_only=False):
     """注册后不自动扩权，工程文件或已登记源文件被替换时要求重新核对。"""
     import source_scope
     row = policy(c)
+    # None 专指未登记，调用方可沿用原有 SwiftUI 扫描。已有登记一旦失效就要报错，
+    # 否则按目录重新枚举可能把被排除的其他产品源码带进来。
     if not row:
         return None
     if "inputs" in row:
