@@ -7,6 +7,7 @@ import common
 from common import Problem, command, valid_id
 from inbox import bind, describe, illustrate, pick, release, send_data
 import management
+import install_recovery
 from sends import (Refused, active, allocate, changes, commit, deliver, finish, notify_bound,
                    pending, require_command, result, verify_final)
 from workflow import decide
@@ -165,7 +166,7 @@ def manage_send(q, op, a, session):
         # 草稿没有本地副本就不能恢复，故只隐藏，不删除任何协议文件。
         # 草稿在隐藏期间仍可能从手机发送。恢复只解除本地隐藏，不能因为状态
         # 已变成 sent 而永久阻塞这条新要求，之后仍通过正常的认领流程处理。
-        if archive and any(row.get("mcpSend") or row["report"]["state"] not in ("accepted", "draft", "answered", "unverified")
+        if archive and any(row.get("mcpSend") or row.get("pendingSubmission") or row["report"]["state"] not in ("accepted", "draft", "answered", "unverified")
                            for row in rows):
             raise Refused("busy", "未完成的修复须先处理或停止")
         for row in rows:
@@ -200,7 +201,10 @@ def install(q, a, session):
                 row = q.rows[uid]
                 row["report"]["rounds"][-1]["result"] = "waived"
                 row["report"].update(state="answered", message="已按本人要求跳过安装，修复尚未验证")
+        q.data.pop("pendingInstall", None)
         finish(q, batch, "waived")
+    elif install_recovery.before_retry(q):
+        return result(q, batch)
     else:
         batch["modified"] = changes(q, batch)
         verify_final(batch["modified"], batch["done"].values())
@@ -215,7 +219,7 @@ def send_control(q, a, session):
     if op == "send":
         rows = pick(q, a) if a.get("id") or a.get("ids") else [
             row for row in q.rows.values() if row["report"]["state"] == "draft" and not row.get("archived")]
-        if not rows or any(i.get("archived") or i["report"]["state"] != "draft" for i in rows):
+        if not rows or any(i.get("archived") or i.get("pendingSubmission") or i["report"]["state"] != "draft" for i in rows):
             raise Refused("revisionChanged", "请选择尚未发送的有效草稿")
         for row in rows:
             row["report"].update(state="sent", message="等待会话领取")

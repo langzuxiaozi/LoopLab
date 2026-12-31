@@ -40,7 +40,7 @@ def verify():
             raise RuntimeError("手机存储代码结构已变化，请核对测试边界")
         # 只在测试副本中把发送清单的输出目录改成不存在的子目录，令真实原子写入失败。
         # 原始票据仍写入可用目录，便于验证此时应保留草稿且可原地重试。
-        storage = source[read:images]
+        storage = source[read:source.rindex("#endif")]
         destination = "let file = out.appendingPathComponent("
         if storage.count(destination) != 1:
             raise RuntimeError("发送清单的写入位置发生变化，请核对故障注入点")
@@ -48,12 +48,14 @@ def verify():
         let offline = FileManager.default.fileExists(atPath: out.appendingPathComponent("fail-send").path)
         let file = (offline ? out.appendingPathComponent("missing") : out).appendingPathComponent(''')
         checks = work / "Checks.swift"
-        checks.write_text("import Foundation\n" + CAPTURE + source[start:prepare] +
-                          'func prepare() throws -> URL { URL(fileURLWithPath: CommandLine.arguments[1]) }\n' +
-                          storage + "}\n" + TEST)
+        # 保留已初始化后的 prepare 重试分支，只替换首次创建 App 沙盒的代码。
+        container = source.index("        let fm = FileManager.default", prepare, read)
+        checks.write_text("import Foundation\n" + CAPTURE + source[start:container] +
+                          'let dir = URL(fileURLWithPath: CommandLine.arguments[1]); root = dir; return dir }\n' +
+                          storage + TEST)
         binary = work / "StoreChecks"
         compiler = ["xcrun", "--sdk", "macosx", "swiftc"] if sys.platform == "darwin" else ["swiftc"]
-        subprocess.run([*compiler, "-swift-version", "5",
+        subprocess.run([*compiler, "-swift-version", "5", "-DLOOPLAB_TARGET_SCOPE",
                         "-parse-as-library", "-warnings-as-errors", "-module-cache-path", work / "Modules",
                         ROOT / "Shared/Wire.swift", work / "LoopBuild.swift", checks, "-o", binary],
                        check=True, timeout=120, cwd=work)
@@ -69,13 +71,44 @@ import CoreGraphics
 #endif
 
 struct LoopMark { let bounds = CGRect(x: 1, y: 2, width: 10, height: 10) }
+struct UIImage {
+    let size = CGSize(width: 100, height: 100)
+    init() {}
+    init?(contentsOfFile path: String) {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+    }
+    func pngData() -> Data? { Data([4]) }
+}
+enum LoopLaunch {
+    static let id = UUID().uuidString
+    static let browse: String? = nil
+    static let viewport: String? = nil
+}
+// 记录生产 actor 每次实际发布的文件名。校验摘要和 UIKit 图像解码由独立集成测试覆盖。
+struct LoopTransfer {
+    var pending = false
+    mutating func publish(_ dir: URL) throws {
+        pending = true
+        let files = try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("out").path)
+        try JSONEncoder().encode(files).write(to: dir.appendingPathComponent("published.json"), options: .atomic)
+        pending = false
+    }
+}
 struct LoopCapture {
-    let image = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let image = UIImage()
     let screen = "Fixture"
     let browse: String? = nil
     let viewport: LLViewport? = nil
     func context(around rect: CGRect) -> String { "" }
     var elements: [LLElement]? = nil
+    struct Reflow: Encodable {}
+    struct Assessment {
+        var problem: String?
+        var manualOnly = false
+        var reflow: Reflow?
+    }
+    func assess(before: UIImage, ticket: LLTicket) -> Assessment { Assessment() }
+    func reidentified(_ ticket: LLTicket) -> LLElement? { ticket.elements?.first }
     func targets(around rect: CGRect) -> [LLElement]? { elements }
     func attachments(for mark: LoopMark) -> (base: Data, marked: Data, crop: Data)? {
         (Data([1]), Data([2]), Data([3]))
@@ -274,6 +307,43 @@ struct Checks {
         let reviewed = try await store.all().first { $0.ticket.id == waitingID }
         precondition(reviewed?.state == "review" && reviewed?.decision == nil)
         print("重复实例提问、拒绝无效修复、跨包放弃保护、未验证终态及迟到意图处理通过。")
+        // 真正向临时文件系统写入三条复拍。令 B 的证明目标为目录，写入失败后，
+        // A 和 C 仍须一起发布。仅在第二次调用解除故障，再检查只需补传 B。
+        let ids = try [add(LoopBuild.id), add(LoopBuild.id), add(LoopBuild.id)]
+        for id in ids {
+            let ticketURL = out.appendingPathComponent(id + ".json")
+            var ticket = try JSONDecoder().decode(LLTicket.self, from: Data(contentsOf: ticketURL))
+            ticket.browse = "v1.detail"
+            try JSONEncoder().encode(ticket).write(to: ticketURL)
+            try Data([1]).write(to: out.appendingPathComponent(id + ".base.png"))
+            let pending = LLReport(id: id, state: "waiting", message: "", rounds: [round])
+            try JSONEncoder().encode(pending).write(to: incoming.appendingPathComponent(id + ".json"))
+        }
+        let failAt = out.appendingPathComponent(ids[1] + ".1.match.json")
+        let manifest = out.deletingLastPathComponent().appendingPathComponent("published.json")
+        let fm = FileManager.default
+        try fm.createDirectory(at: failAt, withIntermediateDirectories: false)
+        let all = try await store.all()
+        let ordered = ids.compactMap { id in all.first { $0.ticket.id == id } }
+        let partial = try await store.saveAfter(capture, for: ordered)
+        let published = try JSONDecoder().decode([String].self, from: Data(contentsOf: manifest))
+        precondition(partial && published.contains(ids[0] + ".1.after.png") &&
+                     !published.contains(ids[1] + ".1.after.png") && published.contains(ids[2] + ".1.after.png"))
+        let issue = try await store.all().first { $0.ticket.id == ids[1] }
+        precondition(issue?.captureProblem != nil)
+        try fm.removeItem(at: failAt)
+        // 同时模拟发布失败。B 的图片已提交，prepare 应当只重试发布清单。
+        try fm.removeItem(at: manifest)
+        try fm.createDirectory(at: manifest, withIntermediateDirectories: false)
+        let recovered = try await store.saveAfter(capture, for: ordered)
+        precondition(recovered)
+        try fm.removeItem(at: manifest)
+        let more = await store.needsCapture(ordered)
+        let complete = try JSONDecoder().decode([String].self, from: Data(contentsOf: manifest))
+        precondition(!more && ids.allSatisfy { complete.contains($0 + ".1.after.png") })
+        let clear = try await store.all().first { $0.ticket.id == ids[1] }
+        precondition(clear?.captureProblem == nil)
+        print("批量复拍中途写入失败、成功项发布、单项补拍和清单重试通过。")
     }
 }
 '''

@@ -96,7 +96,7 @@ def change(q, request, now):
                   and pending.get(uid) == entry["round"] + 1)
         old = batches.get(row.get("mcpSend"), {})
         paused = state == "sent" and old.get("state") == "stopped" and uid in old.get("revisions", {})
-        if (state not in ALLOWED[op] or (uid in pending and not queued) or (row.get("mcpSend") and not paused)
+        if (row.get("pendingSubmission") or state not in ALLOWED[op] or (uid in pending and not queued) or (row.get("mcpSend") and not paused)
                 or (restore and now >= row["report"]["deletedAt"] + RETENTION)):
             raise Problem("任务已被领取或状态变化，请刷新后重试。处理中的任务请先停止")
         ids.add(uid)

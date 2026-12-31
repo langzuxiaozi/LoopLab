@@ -335,19 +335,18 @@ def apply_workspace(q, batch):
     baseline = batch["baseline"]
     if set(map(str, original)) != set(baseline) or original.keys() != edited.keys():
         raise Refused("invalidPaths", "已登记的文件清单发生变化，未写回工程")
-    # 两边的预期版本可能不同。原工程应保持首次基线或上次写回的版本，副本应保持答复时的内容。
-    # 两张表都只记相对首次基线有差异的文件，所以查不到的路径仍要用基线核对。
-    previous = batch.get("applied", {})
+    # 批次的首次写回和每次构建回修各有一份独立计划。同一次交付若在中途退出，
+    # 队列尚未记下 applied，仍能凭该次失败编号找到原计划，继续剩余文件。
+    attempt = batch.get("buildFailureID", "initial")
+    if attempt != "initial" and not valid_id(attempt):
+        raise Refused("invalidEvidence", "本轮回修编号无效")
+    archive = q.target.root / "sends" / batch["id"] / "writes" / attempt
     staged = batch["staged"]
-    for path in original:
-        key = str(path)
-        if hashlib.sha256(original[path].encode()).hexdigest() != previous.get(key, baseline[key]):
-            raise Refused("invalidEvidence", "原工程已被其他操作修改，已保留原件和本轮副本")
-        if hashlib.sha256(edited[path].encode()).hexdigest() != staged.get(key, baseline[key]):
-            raise Refused("invalidEvidence", "答复后的源码副本发生变化，请重新核对差异")
-    # 复用 CLI 的逐文件原子替换与并发检查。回修前的备份不能覆盖首次领取的证据。
-    archive = q.target.root / "sends" / batch["id"] / "writes" / identifier()
-    agent.apply_edits(edit_root(config), original, edited, archive, mixed=True, config=config)
+    try:
+        agent.apply_edits(edit_root(config), original, edited, archive, mixed=True, config=config,
+                          baseline={**baseline, **batch.get("applied", {})}, desired={**baseline, **staged})
+    except Problem as error:
+        raise Refused("invalidEvidence", str(error)) from error
     batch["applied"] = dict(staged)
 
 
@@ -376,6 +375,10 @@ def recover_install(q):
     """
     batch = active(q)
     if not batch or batch["state"] != "installing":
+        return
+    # 进程可能在写完 installed.json、还没填入轮次时中止。此时只补登记，不再触碰安装。
+    import install_recovery
+    if install_recovery.reconcile(q, read(q.target.root / "installed.json", {})):
         return
     fixed = [q.rows[uid]["report"] for uid, a in batch["done"].items() if a["as"] == "fixed"]
     ids = {r["rounds"][-1]["installID"] for r in fixed}

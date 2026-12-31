@@ -10,6 +10,7 @@ import pages
 import observations
 import source_scope
 import ticket_protocol as protocol
+import install_recovery
 from common import HOME, Problem, exclusive, read, save, status, storage, valid_id
 
 
@@ -343,12 +344,26 @@ class Queue:
         """
         if not drafts:
             return
-        for path in self.target.local.glob("*.send.json"):
+        # 附件和清单可以跨多轮到达。已知整组意图后先保留已到的草稿，Mac 单发和
+        # MCP 的“发送全部草稿”都必须等待。每次从清单重算，不能依赖上一轮的目录顺序。
+        for uid in drafts:
+            row = self.rows[uid]
+            if row.pop("pendingSubmission", None):
+                row["report"]["message"] = "尚未发送"
+        for path in sorted(self.target.local.glob("*.send.json")):
             ids = submission_ids(path)
-            if not ids or not drafts.issuperset(ids) or any(self.rows[uid].get("archived") for uid in ids):
+            if not ids or any(uid in self.data.get("purged", {}) or uid in self.data.get("trash", {})
+                              or (uid in self.rows and (self.rows[uid].get("archived")
+                                  or self.rows[uid]["report"]["state"] != "draft")) for uid in ids):
+                continue
+            if not drafts.issuperset(ids):
+                for uid in drafts.intersection(ids):
+                    self.rows[uid]["pendingSubmission"] = path.name.removesuffix(".send.json")
+                    self.rows[uid]["report"]["message"] = "手机已整批发送，等待同批附件同步完成"
                 continue
             for uid in ids:
                 row = self.rows[uid]
+                row.pop("pendingSubmission", None)
                 row["ticket"]["sent"] = True
                 row["submission"] = path.name.removesuffix(".send.json")
                 row["report"].update(state="sent", message="已整批发送，待 Codex 领取")
@@ -364,6 +379,7 @@ class Queue:
             raise Problem("当前设备运行的副本与项目不符，请从所选项目重新安装")
         # 原始标注属于圈选时的安装，覆盖安装后仍可继续查看，所以下面按历史回执收件。
         # 要从 waiting 进入 review，则必须把本轮修复的安装号与当前启动回执 active 对上。
+        install_recovery.reconcile(self, active)
         drafts = set()
         for path in t.local.glob("*.json"):
             uid = path.stem
@@ -446,6 +462,8 @@ class Queue:
             # 与手机同步入口遵循同一归档规则，避免旧窗口里的“发送”按钮恢复已归档任务。
             if item.get("archived") or item["report"]["state"] != "draft":
                 raise Problem("只有未归档的草稿可以发送")
+            if item.get("pendingSubmission"):
+                raise Problem("手机已整批发送，请等待同批附件同步完成")
             item["report"].update(state="sent", message="已从 Mac 发送，等待 Codex")
         else:
             decide(item, args.op, args.number, getattr(args, "comment", ""))
@@ -466,18 +484,13 @@ class Queue:
         if visits:
             first = visits[0]
             options = {"browse": first["browse"]} if first["browse"] else {"viewport_id": first["ids"][0]}
+        # 一旦开始新构建就作废上一版的恢复资格。即使本次编译失败，也不能拿旧包顶替。
+        if self.data.pop("pendingInstall", None) is not None:
+            save(self.file, self.data)
+        if fixing:
+            options["before_launch"] = lambda build, stamp: install_recovery.remember(self, build, stamp, fixing)
         build = self.target.install(provision, **options)
-        for item in fixing:
-            r = item["report"]
-            r["rounds"][-1]["installID"] = build
-            if protocol.needs_reselection(item["ticket"]):
-                r["rounds"][-1]["verification"] = "ambiguous"
-                r.update(state="unverified", message="多个实例共享标识，修改尚未验证。请重新圈选唯一目标。")
-            else:
-                r.update(state="waiting", message="已安装，回到原页面后将自动截图")
-            item.pop("resume", None)
-        # 启动已成功，先保存安装实例。传输中断时重试同步，不要再次安装。
-        save(self.file, self.data)
+        install_recovery.attach(self, build, fixing)
         pages.start(self, build, visits)
         self.sync(force=True)
         # 等待首屏自动复拍。若用户仍需导航，保留 waiting，后续 sync 再收取。
@@ -487,7 +500,8 @@ class Queue:
             time.sleep(1)
             self.sync()
         status("已安装，等待回到原页面" if any(i["report"]["state"] == "waiting" for i in fixing)
-               else ("本轮复拍完成，等待验收" if fixing else "已安装并收到组件启动回执"))
+               else ("本批含未验证的修改，请查看任务详情" if any(i["report"]["state"] == "unverified" for i in fixing)
+                     else "本轮复拍完成，等待验收" if fixing else "已安装并收到组件启动回执"))
 
     def run(self, retry=False):
         require_peer_idle(self.target.c)
@@ -496,6 +510,9 @@ class Queue:
         # 如果安装步骤失败，容器可能还不存在，或仍运行旧包。这时应直接重试
         # 安装已经改好的工程，不能先要求旧包提供本次回执，也不能再让模型改一次。
         retry_install = retry and any(i.get("resume") == "install" for i in self.rows.values())
+        if retry_install and install_recovery.before_retry(self):
+            status("已补收当前安装的启动回执，无需重装")
+            return
         if not retry_install:
             self.sync()
         if any(i["report"]["state"] == "waiting" for i in self.rows.values()):

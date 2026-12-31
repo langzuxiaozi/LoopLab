@@ -81,6 +81,7 @@ private final class LoopHost: UIViewController {
     private var timer: Timer?
     private var records: [LoopRecord] = []
     private var refreshing = false
+    private var refreshFailed = false
     private let opened = ProcessInfo.processInfo.systemUptime
     private var restoreAttempts = 0
     private let navigation = LoopNavigation()
@@ -194,6 +195,7 @@ private final class LoopHost: UIViewController {
         defer { refreshing = false }
         do {
             records = try await LoopStore.shared.all()
+            refreshFailed = false
             inbox?.update(records)
             let count = records.filter { ["review", "answered", "draft", "failed"].contains($0.state) }.count
             badge?.isHidden = count == 0
@@ -218,7 +220,9 @@ private final class LoopHost: UIViewController {
                 }
             }
         } catch {
-            if !allowCapture { show("无法打开本地收件箱") }
+            // 连续离线或空间不足时只提示一次，轮询仍会重试未发布的清单。
+            if !allowCapture || !refreshFailed { show("收件箱读写失败，请检查存储空间。稍后会重试同步。") }
+            refreshFailed = true
         }
     }
 

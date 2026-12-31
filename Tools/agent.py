@@ -1,5 +1,5 @@
 """Codex 只接触本批的材料和私有业务源码副本。CLI 返回后先验证再写回。"""
-import difflib
+import writeback
 import json
 import source_scope
 import observations
@@ -65,40 +65,61 @@ def validate_answers(batch, response, changed):
     return by_id
 
 
-def apply_edits(project, before, after, archive, mixed=False, config=None):
-    """先整体检查源文件未被人并发修改。逐文件原子替换，保留可核对的原文与差异。"""
+def apply_edits(project, before, after, archive, mixed=False, config=None, *, baseline=None, desired=None, answers=None):
+    """CLI 和隔离工作区共用检查点。重试时原目录可能已含计划中前几个文件的修改。"""
     if before.keys() != after.keys():
         raise Problem("首版不允许增删文件，已保留原工程")
-    changed = [path for path in before if before[path] != after[path]]
-    if not changed:
-        return
-    if (project_sources(config) if config else sources(project, mixed)) != before:
-        raise Problem("运行期间源文件已变化，为保留人工修改，本次未写回")
-    patch = []
-    for name in changed:
-        if not after[name].strip():
-            raise Problem("拒绝空文件覆盖")
-        save_bytes(archive / "before" / name, before[name].encode())
-        patch.extend(difflib.unified_diff(before[name].splitlines(True), after[name].splitlines(True),
-                                           "a/" + str(name), "b/" + str(name)))
-    save_bytes(archive / "changes.diff", "".join(patch).encode())
-    # 保存备份时用户仍可能在 Xcode 中编辑，替换前要缩短最后一次核对与写入的间隔。
-    # 原子性只覆盖一个文件。若写第二个文件时失败，第一个可能已生效，需按备份核对。
-    for name in changed:
-        dst = project / name
-        if dst.resolve() != dst or not dst.is_file() or dst.read_bytes() != before[name].encode():
-            raise Problem("工作目录发生变化，请检查当前差异和备份")
-        mode = dst.stat().st_mode & 0o777
-        save_bytes(dst, after[name].encode())
-        dst.chmod(mode)
+    if baseline is None:
+        baseline = writeback.fingerprints(before)
+    edited = writeback.fingerprints(after)
+    if desired is not None and edited != desired:
+        raise Problem("答复后的源码副本发生变化，请重新核对差异")
+
+    def current():
+        return project_sources(config) if config else sources(project, mixed)
+
+    plan = writeback.load(archive)
+    if plan is not None:
+        complete = {**plan["before"], **plan["after"]}
+        if baseline not in (plan["before"], complete) or complete != edited:
+            raise Problem("未完成的写回与本轮版本不一致，请核对备份和副本")
+    else:
+        if baseline == edited and desired is None:
+            return
+        if writeback.fingerprints(current()) != baseline:
+            raise Problem("运行期间源文件已变化，为保留人工修改，本次未写回")
+        if baseline == edited:
+            return
+        plan = writeback.prepare(project, before, after, archive, baseline, edited, answers)
+    writeback.resume(project, current(), archive, plan)
+
+
+def _run_archive(target, batch):
+    # operationID 每次点重试都会变。票据、意图和轮次才标识同一次交付，重开或另一次
+    # 发送不能沿用旧答案。工作台、目标工程和设备已由 target.root 分开。
+    items = sorted((i["ticket"]["id"], i["ticket"]["kind"], len(i["report"]["rounds"]),
+                    i.get("pending") or i["ticket"]["note"], i["report"].get("trashVersion", 0))
+                   for i in batch)
+    archive = target.root / "runs" / writeback.digest(json.dumps(items).encode())
+    if archive.resolve() != archive:
+        raise Problem("写回目录不能使用符号链接")
+    archive.mkdir(parents=True, exist_ok=True)
+    return archive
 
 
 def resolve(target, batch, check_stop=None):
     """每个发送批次创建一个 CLI 会话。输出使用 JSON Schema，不从自然语言推断完成。"""
     project = edit_root(target.c)
-    run_id = identifier()
-    archive = target.root / "runs" / run_id
-    archive.mkdir(parents=True)
+    archive = _run_archive(target, batch)
+    plan = writeback.load(archive)
+    if plan is not None:
+        # CLI 的临时目录可能已经释放。继续已核验的写回，不重新调用模型生成第二个答案。
+        answers = validate_answers(batch, {"answers": plan.get("answers")}, True)
+        if check_stop:
+            check_stop(final=True)
+        writeback.resume(project, project_sources(target.c), archive, plan)
+        save(archive / "manifest.json", {"items": list(answers), "modified": list(plan["after"])})
+        return answers
     inputs, images = [], []
     for item in batch:
         ticket = item["ticket"]
@@ -121,10 +142,11 @@ def resolve(target, batch, check_stop=None):
         work = Path(tmp).resolve()
         for relative, text in before.items():
             save_bytes(work / relative, text.encode())
+        answer_path = archive / (identifier() + ".answers.json")
         args = [binary, "exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                 "--sandbox", "workspace-write" if writable else "read-only",
                 "--output-schema", ROOT / "Tools/answer.schema.json", "--color", "never",
-                "-o", archive / "answers.json", "-C", work]
+                "-o", answer_path, "-C", work]
         for picture in images:
             args += ["--image", picture]
         status(f"Codex 正在定位并处理 {len(batch)} 条标注…")
@@ -135,11 +157,11 @@ def resolve(target, batch, check_stop=None):
             check_stop()
         command([*args, "-"], cwd=work, stdin=request, timeout=900, log=archive / "agent.log", check_stop=check_stop)
         after = sources(work, mixed)
-        answers = validate_answers(batch, read(archive / "answers.json"), after != before)
+        answers = validate_answers(batch, read(answer_path), after != before)
         # 写回会改变按需读取的快照身份，必须在首次替换文件之前完成差异计算。
         modified = [str(k) for k in before if k in after and before[k] != after[k]]
         if check_stop:
             check_stop(final=True)
-        apply_edits(project, before, after, archive, mixed, target.c)
+        apply_edits(project, before, after, archive, mixed, target.c, answers=list(answers.values()))
         save(archive / "manifest.json", {"items": list(answers), "modified": modified})
     return answers

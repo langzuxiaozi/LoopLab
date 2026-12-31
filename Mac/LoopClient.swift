@@ -378,6 +378,7 @@ struct Annotation: Decodable, Identifiable {
     let report: LLReport
     let folder: String
     let pending: String?
+    var pendingSubmission: String? = nil
 
     var id: String { ticket.id }
     var isAsk: Bool { ticket.kind == "ask" }
@@ -424,7 +425,7 @@ enum TicketGroup: String, CaseIterable {
     case sent = "已发送"
     case draft = "待发送"
     case closed = "已完成"
-    case inactive = "已撤销或停止"
+    case inactive = "已撤销、停止或未验证"
 }
 
 enum TicketStage: String {

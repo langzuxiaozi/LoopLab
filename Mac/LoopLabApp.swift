@@ -382,7 +382,10 @@ private struct RecordManager: View {
     var body: some View {
         let snapshot = workspace.snapshot
         let rows = trash ? snapshot.trash ?? [] : snapshot.items
-        let entries = rows.map { LLTrashRequest.Entry($0.ticket, $0.report, state: $0.report.state) }
+        // 待收齐的手机批次也占有已到达的草稿。单独删除一条会使清单永远凑不齐。
+        let entries = rows.filter { $0.pendingSubmission == nil }.map {
+            LLTrashRequest.Entry($0.ticket, $0.report, state: $0.report.state)
+        }
         let allowed = Set(entries.filter(\.editable))
         let chosen = selected.intersection(allowed)
         VStack(alignment: .leading, spacing: 14) {
@@ -408,7 +411,7 @@ private struct RecordManager: View {
                             Text("到期 " + Date(timeIntervalSince1970: date + 2592000).formatted())
                         } else { Text(row.stage.label).foregroundStyle(.secondary) }
                     }.padding(.vertical, 4)
-                }.toggleStyle(.checkbox).disabled(!key.editable || (!chosen.contains(key) && chosen.count >= 500))
+                }.toggleStyle(.checkbox).disabled(!allowed.contains(key) || (!chosen.contains(key) && chosen.count >= 500))
             }.overlay { if rows.isEmpty { Text("暂无记录").foregroundStyle(.secondary) } }
             if let issue = workspace.visibleIssue { Text(issue).foregroundStyle(.red).lineLimit(2) }
             HStack {

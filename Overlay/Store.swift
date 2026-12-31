@@ -398,6 +398,15 @@ actor LoopStore {
         guard !confirmed || records.count == 1 else { throw Failure.changed }
         let dir = try prepare()
         var png: Data?
+        var saved = false
+        defer {
+            #if LOOPLAB_TARGET_SCOPE
+            // 图片已写入的项不会再次进入 pendingRound。即使后续项抛错，
+            // 也必须为它们发布一次清单。发布失败会保留 transfer.pending，
+            // 下一次 prepare 只补发清单，避免重拍已经完成的项。
+            if saved { try? transfer.publish(dir) }
+            #endif
+        }
         for item in records {
             guard let number = pendingRound(item, dir: dir), let latest = record(item.ticket.id, dir: dir),
                   pendingRound(latest, dir: dir) == number else { continue }
@@ -418,29 +427,43 @@ actor LoopStore {
                 continue
             }
             if png == nil { png = capture.image.pngData() }
-            guard let png else { throw Failure.crop }
-            // 复拍证明描述的是当前帧，不复制原图或历史安装号。先写证明再以 PNG 提交。
-            // 只在已采集业务身份的新票据上生成，旧版票据保持兼容。
-            if confirmed || item.ticket.browse != nil || item.ticket.viewport != nil || item.ticket.elements?.first?.site != nil {
-                let found = capture.reidentified(latest.ticket)
-                let proof = LLMatch(id: item.ticket.id, number: number, installID: LoopBuild.id,
-                                    browse: latest.ticket.browse == nil ? nil : capture.browse,
-                                    identifier: found?.identifier, site: found?.site,
-                                    viewport: latest.ticket.viewport == nil ? nil : capture.viewport,
-                                    launchID: LoopLaunch.id, launchBrowse: LoopLaunch.browse,
-                                    launchViewport: LoopLaunch.viewport,
-                                    reflow: result.reflow, manual: confirmed ? true : nil,
-                                    restoredLayers: !confirmed && LoopLaunch.viewport == item.ticket.id ? restoredLayers : nil)
-                try JSONEncoder().encode(proof).write(to: dir.appendingPathComponent(
-                    "out/\(item.ticket.id).\(number).match.json"), options: .atomic)
+            guard let png else {
+                captureIssues[item.ticket.id] = (number, "无法编码当前画面，请稍后重试复拍。")
+                if confirmed { throw Failure.crop }
+                continue
             }
-            try png.write(to: imageURL(item.ticket.id, round: number, dir: dir), options: .atomic)
-            captureIssues.removeValue(forKey: item.ticket.id)
+            let ticket = latest.ticket
+            let evidence = dir.appendingPathComponent("out/\(ticket.id).\(number).match.json")
+            var wroteProof = false
+            do {
+                // 复拍证明描述的是当前帧，不复制原图或历史安装号。先写证明再以 PNG 提交。
+                // 只在已采集业务身份的新票据上生成，旧版票据保持兼容。
+                if confirmed || ticket.browse != nil || ticket.viewport != nil || ticket.elements?.first?.site != nil {
+                    let found = capture.reidentified(ticket)
+                    let proof = LLMatch(id: ticket.id, number: number, installID: LoopBuild.id,
+                                        browse: ticket.browse == nil ? nil : capture.browse,
+                                        identifier: found?.identifier, site: found?.site,
+                                        viewport: ticket.viewport == nil ? nil : capture.viewport,
+                                        launchID: LoopLaunch.id, launchBrowse: LoopLaunch.browse,
+                                        launchViewport: LoopLaunch.viewport,
+                                        reflow: result.reflow, manual: confirmed ? true : nil,
+                                        restoredLayers: !confirmed && LoopLaunch.viewport == ticket.id ? restoredLayers : nil)
+                    try JSONEncoder().encode(proof).write(to: evidence, options: .atomic)
+                    wroteProof = true
+                }
+                try png.write(to: imageURL(ticket.id, round: number, dir: dir), options: .atomic)
+                saved = true
+                captureIssues.removeValue(forKey: ticket.id)
+            } catch {
+                // 每条单独提交。清理本次写出的孤立证明，未完成项继续等待下一次自动复拍。
+                // 手动确认只针对这一帧，失败后提示用户重新操作，不能沿用旧确认。
+                if wroteProof { try? FileManager.default.removeItem(at: evidence) }
+                let message = "复拍保存失败，请检查剩余空间后重试。"
+                captureIssues[ticket.id] = (number, message)
+                if confirmed { throw Failure.mismatch(message) }
+            }
         }
-        #if LOOPLAB_TARGET_SCOPE
-        if png != nil { try? transfer.publish(dir) }
-        #endif
-        return png != nil
+        return saved
     }
 }
 

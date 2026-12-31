@@ -297,6 +297,7 @@ private struct TicketInspector: View {
         switch item.stage {
         case .draft:
             actionButton("加入待处理队列", symbol: "paperplane") { workspace.send(item) }
+                .disabled(item.pendingSubmission != nil)
         case .sent where !workspace.sessionOwnsQueue:
             actionButton("交给 Codex 处理", symbol: "arrow.right.circle") { workspace.ask(.run) }
                 .disabled(!workspace.canRun)

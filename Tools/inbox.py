@@ -3,6 +3,7 @@ import os
 import time
 
 import common
+import install_recovery
 from ticket_protocol import TERMINAL
 import management
 import observations
@@ -150,6 +151,8 @@ def claim(q, a, session):
         if (not sid or not batch or batch["state"] != "buildFailed" or batch["owner"] != session
                 or a["build_fixed"] != batch.get("buildFailureID")):
             raise Refused("revisionChanged", "构建失败记录已经变化")
+        if install_recovery.before_retry(q):
+            return result(q, batch), []
         batch["modified"] = changes(q, batch)
         verify_final(batch["modified"], batch["done"].values())
         deliver(q, batch)
@@ -166,6 +169,8 @@ def claim(q, a, session):
         drafts = [i for i in q.rows.values() if not i.get("archived") and i["report"]["state"] == "draft"]
         if a.get("start_from_pending"):
             for item in drafts:
+                if item.get("pendingSubmission"):
+                    continue
                 item["report"].update(state="sent", message="已由本人请求发送")
         ids = pending(q)
         if not ids:

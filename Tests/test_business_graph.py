@@ -155,3 +155,74 @@ class BusinessGraphTests(unittest.TestCase):
         sends.changes(q, batch)
         self.assertRaises(sends.Refused, sends.apply_workspace, q, batch)
         self.assertEqual((self.base / path).read_text(), "// human\n")
+
+    def _two_edits(self):
+        self.select()
+        q = SimpleNamespace(target=SimpleNamespace(c=self.c, root=common.storage(self.c)), mcp={})
+        batch = dict(id=common.identifier(), owner="", revisions={}, done={})
+        with patch.object(sends, "commit"):
+            sends.take(q, batch, "test")
+        work = target_scope.editor_root(self.c)
+        paths = ["Shop/Home.swift", "UI/Title.swift"]
+        for path in paths:
+            (work / path).write_text("// updated\r\n")
+        self.assertEqual(sends.changes(q, batch), paths)
+        return q, batch, [self.base / name for name in paths]
+
+    def _interrupt(self, q, batch, destination):
+        # 只中断指定业务文件的原子替换。备份、进度及其他文件仍走真实文件系统。
+        import os
+        replace = os.replace
+
+        def fail(src, dst):
+            if Path(dst) == destination:
+                raise OSError("写入中断")
+            return replace(src, dst)
+
+        with patch.object(os, "replace", side_effect=fail), self.assertRaisesRegex(OSError, "写入中断"):
+            sends.apply_workspace(q, batch)
+
+    def test_partial_write_reloads_plan_and_preserves_user_changes(self):
+        q, batch, (a, b) = self._two_edits()
+        a.chmod(0o640)
+        self._interrupt(q, batch, b)
+        self.assertEqual(a.read_bytes(), b"// updated\r\n")
+        self.assertEqual(a.stat().st_mode & 0o777, 0o640)
+        first = a.stat().st_ino
+        self.assertEqual(b.read_text(), "// source\n")
+        # 模拟重启，队列只有中断前的批次基线。Mac 已写过的第一项不应再次覆盖。
+        retry = json.loads(json.dumps(batch))
+        sends.apply_workspace(q, retry)
+        self.assertEqual(first, a.stat().st_ino)
+        self.assertEqual(b.read_bytes(), b"// updated\r\n")
+        self.assertEqual(retry["applied"], batch["staged"])
+        # 编译失败后的下一次回修允许把 A 还原成原值，B 换成另一个修复。
+        retry["buildFailureID"] = common.identifier()
+        work = target_scope.editor_root(self.c)
+        (work / "Shop/Home.swift").write_text("// source\n")
+        (work / "UI/Title.swift").write_text("// rebuilt\n")
+        sends.changes(q, retry)
+        sends.apply_workspace(q, retry)
+        self.assertEqual(a.read_text(), "// source\n")
+        self.assertEqual(b.read_text(), "// rebuilt\n")
+
+    def test_partial_write_refuses_intervening_changes(self):
+        q, batch, (a, b) = self._two_edits()
+        self._interrupt(q, batch, b)
+        a.write_text("// restored by developer\n")
+        self.assertRaises(sends.Refused, sends.apply_workspace, q, batch)
+        self.assertEqual(a.read_text(), "// restored by developer\n")
+        self.assertEqual(b.read_text(), "// source\n")
+        # 即使用户将第一项退回初始版本，也不能把它当作尚未写入，再次覆盖。
+        a.write_text("// source\n")
+        self.assertRaises(sends.Refused, sends.apply_workspace, q, batch)
+        self.assertEqual(a.read_text(), "// source\n")
+        self.assertEqual(b.read_text(), "// source\n")
+
+    def test_partial_write_refuses_different_editor_snapshot(self):
+        q, batch, (a, b) = self._two_edits()
+        self._interrupt(q, batch, b)
+        (target_scope.editor_root(self.c) / "UI/Title.swift").write_text("// later\n")
+        sends.changes(q, batch)
+        self.assertRaises(sends.Refused, sends.apply_workspace, q, batch)
+        self.assertEqual(b.read_text(), "// source\n")

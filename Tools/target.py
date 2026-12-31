@@ -274,13 +274,16 @@ class Target:
             raise Problem("浏览地址或当前安装不一致，请手动回到标注页")
         self._open(route)
 
-    def install(self, allow_provisioning=False, browse=None, viewport_id=None):
+    def install(self, allow_provisioning=False, browse=None, viewport_id=None, *, before_launch=None):
         """一次安装只绑定一个构建 ID。仅当新进程回传相同 ID 后发放该版本的复拍资格。"""
         self.root.mkdir(mode=0o700, exist_ok=True, parents=True)
         b = settings(self.c)
         if b["PRODUCT_BUNDLE_IDENTIFIER"] != self.bundle:
             raise Problem("工程标识已变化，请重新确认项目与设备")
         build = identifier()
+        if before_launch is not None:
+            from install_recovery import source_stamp
+            stamp = source_stamp(self.c)
         status("编译标注组件与 Debug 应用…")
         app = compile_overlay(self.c, self.root, build, b["FULL_PRODUCT_NAME"], allow_provisioning)
         status("正在向所选设备安装，并核对新进程的启动回执…")
@@ -298,6 +301,9 @@ class Target:
         elif route:
             attempt["viewportID"] = viewport_id
         save(self.root / "attempt.json", attempt)
+        # 只有设备真的启动了这个 build 才是回执。先让队列落盘关联，再执行可能超时的安装。
+        if before_launch is not None:
+            before_launch(build, stamp)
         if route:
             self.launch(app,route)
         else:
