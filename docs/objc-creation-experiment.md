@@ -15,7 +15,7 @@
 - Mac 对安装索引、新类型、标识及当前文件摘要逐项校验；重复实例以 ambiguous 返回。创建键只证明声明，跨安装复拍必须手动确认；没有业务实例身份时不宣称已找到唯一实例。
 - 默认未提供清单时，不调用 libclang，也不要求安装 Python clang 包。
 
-进入映射阶段后，构建缓存下的 `creation-coverage.json` 记录文件覆盖率和跳过原因。详见 [报告说明](swift-uikit-creation.md#查看-swift-和-oc-的覆盖率)。Swift 和 OC 共用首个创建绑定保护，复拍要求原安装和当前安装均有可核验的创建索引。
+进入映射阶段后，构建缓存下的 `creation-coverage.json` 记录文件覆盖率和跳过原因。详见 [报告说明](swift-uikit-creation.md#查看-swift-和-oc-的覆盖率)。Swift 和 OC 共用首个创建绑定保护，复拍要求原安装和当前安装均有可核验的创建索引。大工程采用[版本 3 分片索引](build-index.md)，OC 和 Swift 使用相同的分片规则。OC 的 AST 依赖编译参数、宏和头文件，继续按本轮输入解析。
 
 ## 本地验证
 

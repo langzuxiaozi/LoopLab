@@ -254,9 +254,22 @@ private final class UIKitSites: SyntaxVisitor {
               let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier else { return .visitChildren }
         var path: [String] = []
         var unsafeContext = false
+        var frozenStorage = false
+        var parameters = Set<String>()
+        // 形参只遮蔽当前词法作用域。func make(_ UILabel: () -> UIKit.UILabel)
+        // 中的 UILabel() 调用的是闭包。对它追加 UILabel.self 会把非逃逸闭包传给 Any。
+        // 比较内部名而非调用者使用的外部标签，也覆盖带反引号的参数。
+        func remember(_ name: TokenSyntax) {
+            parameters.insert(name.text.trimmingCharacters(in: CharacterSet(charactersIn: "`")))
+        }
         var parent = node.parent
         while let current = parent {
             if let closure = current.as(ClosureExprSyntax.self) {
+                let clause = closure.signature?.parameterClause
+                clause?.as(ClosureShorthandParameterListSyntax.self)?.forEach { remember($0.name) }
+                clause?.as(ClosureParameterClauseSyntax.self)?.parameters.forEach {
+                    remember($0.secondName ?? $0.firstName)
+                }
                 if let property = lazyOwner(closure, node: node, name: name.text) {
                     path.append("lazy:" + property)
                 } else {
@@ -266,14 +279,26 @@ private final class UIKitSites: SyntaxVisitor {
             if current.is(AccessorBlockSyntax.self) || current.is(IfConfigDeclSyntax.self)
                 || current.is(MacroExpansionExprSyntax.self) { unsafeContext = true }
             if let type = current.as(ClassDeclSyntax.self) { path.append("class:" + type.name.text) }
-            if let type = current.as(StructDeclSyntax.self) { path.append("struct:" + type.name.text) }
+            if let type = current.as(StructDeclSyntax.self) {
+                path.append("struct:" + type.name.text)
+                // @frozen 的存储属性初始值可能在模块外展开，不能引用文件私有函数。
+                // 只筛掉直接成员，普通方法里的局部变量仍可使用辅助函数。
+                if node.parent?.parent?.id == type.memberBlock.members.id {
+                    frozenStorage = type.attributes.contains {
+                        guard let attribute = $0.as(AttributeSyntax.self) else { return true }
+                        return attribute.attributeName.trimmedDescription == "frozen"
+                    }
+                }
+            }
             if let type = current.as(EnumDeclSyntax.self) { path.append("enum:" + type.name.text) }
             if let ext = current.as(ExtensionDeclSyntax.self) { path.append("ext:" + ext.extendedType.trimmedDescription) }
             if let method = current.as(FunctionDeclSyntax.self) {
+                method.signature.parameterClause.parameters.forEach { remember($0.secondName ?? $0.firstName) }
                 path.append("func:" + method.name.text)
                 if disallowsPrivateHelper(method.attributes) { unsafeContext = true }
             }
             if let initializer = current.as(InitializerDeclSyntax.self) {
+                initializer.signature.parameterClause.parameters.forEach { remember($0.secondName ?? $0.firstName) }
                 path.append("init")
                 if disallowsPrivateHelper(initializer.attributes) { unsafeContext = true }
             }
@@ -290,8 +315,13 @@ private final class UIKitSites: SyntaxVisitor {
         let qualified = callee.hasPrefix("UIKit.")
         let type = qualified ? String(callee.dropFirst(6)) : callee
         guard Self.views.contains(type) else { return .visitChildren }
-        if shadowed.contains("UIKit") || (!qualified && shadowed.contains(type)) {
+        if shadowed.contains("UIKit") || parameters.contains("UIKit")
+            || (!qualified && (shadowed.contains(type) || parameters.contains(type))) {
             skipped["shadowedType", default: 0] += 1
+            return .visitChildren
+        }
+        if frozenStorage {
+            skipped["frozenStorage", default: 0] += 1
             return .visitChildren
         }
         guard !unsafeContext, !path.isEmpty, node.attributes.isEmpty, node.bindings.count == 1,

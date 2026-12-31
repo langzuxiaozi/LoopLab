@@ -122,7 +122,9 @@ final class Screen {
 
 项目分三处限制这类误判。[同文件的名字遮蔽检查](../../Tools/Sites.swift#L199-L223)会保守跳过可疑的非限定调用。对于另一个文件中定义的方法，包装函数还要看传进来的 `UILabel.self` 能否通过 `UIView.Type` 检查，函数值无法通过。最后，运行时只允许第一次成功的创建绑定写入。前两步减少误绑，最后一步防止改写已有记录。它们没有实现完整的 Swift 类型解析，复杂重载仍需实际编译验证。
 
-另外，`@inlinable` 函数体可能要交给调用模块使用，不能直接依赖文件私有的辅助函数。只写 `import class UIKit.UILabel` 也不保证辅助函数能引用 `UIKit.UIView`。可在[上下文判断](../../Tools/Sites.swift#L243-L250)和[导入与重名检查](../../Tools/Sites.swift#L320-L345)看到这些跳过条件。
+形参也会遮蔽类名。假设方法为 `func make(_ UILabel: () -> UIKit.UILabel)`，其中的 `UILabel()` 调用传入的闭包。若把 `UILabel.self` 传给接收 `Any` 的包装函数，非逃逸闭包就可能在编译阶段报错。访问器沿祖先节点检查函数、初始化方法和闭包的内部参数名。另一个方法仍可正常构造同名 UIKit 类型。
+
+`@frozen` 结构体的存储属性初始值可能在模块外使用，访问器保留原声明并记录 `frozenStorage`，可对照[插桩前后的类型检查](../build-index.md)。另外，`@inlinable` 函数体可能要交给调用模块使用，不能直接依赖文件私有的辅助函数。只写 `import class UIKit.UILabel` 也不保证辅助函数能引用 `UIKit.UIView`。可在[上下文判断](../../Tools/Sites.swift#L243-L250)和[导入与重名检查](../../Tools/Sites.swift#L320-L345)看到这些跳过条件。
 
 ## 3. Objective-C 为什么要区分局部变量和实例变量
 

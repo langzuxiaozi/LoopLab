@@ -39,7 +39,7 @@ flowchart TD
 
 传给编译器的输入路径仍然是 `name`。命中映射时，文件内容来自 `external-contents`。`use-external-names` 设为 `false` 让 VFS 对外保留虚拟路径名称。磁盘上的原文件、编辑器和没有传这张表的编译任务都不会自动改读副本。
 
-另一份 JSON 是 `sources/<build>.json`。它的 `version` 为 2，`sites` 按位置编号索引原文件、行列、源码摘要等信息。前者回答“这次编译打开哪个文件”，后者回答“设备报告的位置对应哪份原文”。索引可以在 Xcode 开始编译前就生成，因此不能用它证明 App 已经包含新标记。
+另一份 JSON 是 `sources/<build>.json`。小工程的版本 2 直接用 `sites` 保存原文件、行列、源码摘要等信息。大工程的版本 3 在这里放清单，按位置键前缀找到对应分片。前者回答“这次编译打开哪个文件”，后者回答“设备报告的位置对应哪份原文”。索引可以在 Xcode 开始编译前就生成，因此不能用它证明 App 已经包含新标记。
 
 [swift_flags](../../Tools/instrument.py#L265-L288) 是两种语言的共同入口。它要求存在 `sourceRoot`，并向 [scoped_sources](../../Tools/target_scope.py#L261-L286) 请求 `app_only=True`。已登记的多模块工程只取宿主成员，组件可以参与静态检索而不参与本轮注入。未登记时仍有原来的 SwiftUI 扫描路径，Swift UIKit 和 OC 创建实验均不据此扩大范围。没有可用条目时返回空参数列表，第 1 章的两个链接输入仍由[调用方](../../Tools/target.py#L489-L496)单独添加。
 
@@ -95,6 +95,8 @@ price.text = TidePriceString([self.product[@"cents"] integerValue]);
 ## 4. 让 Xcode 察觉虚拟文件变了
 
 回到开头的 15 个 `Text`。那次只更新了解析规则，原始业务源码与 `swift-map.json` 的路径都没变。构建系统复用了旧的目标文件。要让它知道副本变了，就需要让变化体现在它能跟踪的输入上。
+
+上章的 Swift 语法缓存只负责提取语法位置。试着设想只改了 `Marker.swift`，业务文件原文和语法位置都没变，实际交给编译器的副本却已经变化。因此即使语法缓存命中，也要重新计算映射内容摘要。可用[大工程增量实验](../build-index.md)比较语法解析和编译缓存各自观察的输入。
 
 [每个文件贡献两项数据](../../Tools/instrument.py#L310-L318)，分别是带终止符的原路径与完整副本的固定长度摘要。
 

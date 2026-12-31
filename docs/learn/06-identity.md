@@ -19,7 +19,7 @@
 | `identifier` | 当时观察到哪个业务 ID 或内部生成的键？ | 把创建声明的键当成商品 SKU |
 | 索引中的 `sha256` | 手头的文件和编译前读取的文件逐字节一致吗？ | 拿加入辅助代码后的临时文件做比较 |
 
-把安装号想成一次查询的起点。在 [`_build_flags` 保存索引的地方](../../Tools/instrument.py#L326-L337)，存在映射条目时，Mac 在 `sources/<安装 UUID>.json` 里保存 `version` 和 `sites`。其中 `sites` 是从短键到记录的字典。文件相对路径、精确行列和原文件摘要由 Mac 查索引确定。[SwiftUI 背景标记](../../Tools/Marker.swift#L39-L48)还会携带文件短名和行号供展示。即便屏幕上能看到 `JournalView.swift:375`，Mac 也要重新验证这条记录。
+把安装号想成一次查询的起点。在 [`_build_flags` 保存索引的地方](../../Tools/instrument.py#L326-L337)，存在映射条目时，Mac 在 `sources/<安装 UUID>.json` 里保存版本 2 的位置字典或版本 3 的分片清单。对查询者而言，`sites` 都支持按短键查找记录。文件相对路径、精确行列和原文件摘要由 Mac 查索引确定。[SwiftUI 背景标记](../../Tools/Marker.swift#L39-L48)还会携带文件短名和行号供展示。即便屏幕上能看到 `JournalView.swift:375`，Mac 也要重新验证这条记录。
 
 ```mermaid
 flowchart TD
@@ -130,9 +130,9 @@ stamps = {r["start"]: hashlib.sha256(f"{path}:{digest}:{r['start']}".encode()).h
 
 ## 4. 逐关阅读一次查询
 
-**索引从哪里来。** [`installation_index`](../../Tools/source_locations.py#L11-L26) 要求安装号是合法 UUID，由本机构造路径，检查解析后的路径、普通文件和 16 MiB 上限。缓存缺失或 JSON 损坏会得到空字典。原截图和需求仍能查看。
+**索引从哪里来。** [`installation_index`](../../Tools/source_locations.py#L11-L26) 要求安装号是合法 UUID，由本机构造路径，检查解析后的路径、普通文件和 16 MiB 上限。清单缺失或 JSON 损坏会得到空字典。大工程还会按需载入单片不超过 2 MiB 的记录，检查分片摘要、条数和键前缀。动态行的父子记录即使位于不同片也能核对。可用[分片读取实验](../build-index.md)验证。原截图和需求仍能查看。
 
-**短键和元素能否配对。** [`verified_site`](../../Tools/source_locations.py#L33-L97) 首先限定 `site` 为 16 个小写十六进制字符。版本 2 的创建记录要匹配语言、锚点类型、变量词和完整的 `parts[0]`。把同一次构建里另一个标签的合法 `site` 填进来，结构键不同就会失败。SwiftUI 动态行还会核对父记录、文件、摘要和实例后缀的格式。兼容旧的无版本索引时，不允许把新式创建记录当作旧式显式标识读取。
+**短键和元素能否配对。** [`verified_site`](../../Tools/source_locations.py#L33-L97) 首先限定 `site` 为 16 个小写十六进制字符。版本 2 和版本 3 的创建记录都要匹配语言、锚点类型、变量词和完整的 `parts[0]`。把同一次构建里另一个标签的合法 `site` 填进来，结构键不同就会失败。SwiftUI 动态行还会核对父记录、文件、摘要和实例后缀的格式。兼容旧的无版本索引时，不允许把新式创建记录当作旧式显式标识读取。
 
 **当前源码还能否使用行列。** [`locate`](../../Tools/source_locations.py#L279-L299) 从调用方传入的源码快照筛选相对路径。[`_exact`](../../Tools/source_locations.py#L100-L149) 先按安装收集元素，再按文件合并请求。索引里写的路径必须已经在允许的文件字典里。每个涉及的文件只编码、计算一次摘要，再按行取对应记录。最后检查的词由下式选择。
 

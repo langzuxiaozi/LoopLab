@@ -8,6 +8,8 @@ import re
 import sys
 
 import agent
+import site_index
+import swift_cache
 from common import ROOT, Problem, command, edit_root, read, save, save_bytes, valid_id
 
 
@@ -60,13 +62,16 @@ def parse(root, texts, *, uikit=False, diagnostics=None):
                  "-warnings-as-errors",source,"-o",parser],timeout=120)
     if parser.is_symlink():
         raise Problem("解析工具不能通过符号链接加载")
-    args = [parser, "--uikit"] if uikit else [parser]
+    # 缓存连同跳过原因一起保存，无论本轮是否输出报告，都能复用相同的解析结果。
+    def analyze(batch):
+        args = [parser, "--report"]
+        if uikit:
+            args.append("--uikit")
+        return json.loads(command(args, stdin=json.dumps(batch, ensure_ascii=False).encode(), timeout=90))
+
+    result = swift_cache.parse(root, key, texts, uikit, analyze)
     if diagnostics is not None:
-        args.append("--report")
-    result = json.loads(command(args,stdin=json.dumps(texts,ensure_ascii=False).encode(),timeout=90))
-    if diagnostics is None:
-        return result
-    diagnostics.extend(row["skipped"] for row in result)
+        diagnostics.extend(row["skipped"] for row in result)
     return [row["sites"] for row in result]
 
 
@@ -329,8 +334,8 @@ def _build_flags(folder, settings, root, build, selected, entries, skipped):
     if not valid_id(build):
         raise Problem("缺少本次构建标识")
     _compiler_paths(mapping, settings, inputs_digest)
-    # 旧索引是裸 site 字典。新格式显式标记版本，不允许缺少 parts 的新条目退回旧规则。
-    save(root / "sources" / (build+".json"), dict(version=2, sites=entries))
+    # 先校验并发布安装索引。容量超过上限时提前停止，避免安装后无法复核来源。
+    site_index.write(root, build, entries)
     # 历史标注按安装号回查上面的索引。本次编译只需一张当前映射表，name 保留
     # 编译命令中的路径，external-contents 指向副本，避免把缓存路径当成源码位置。
     overlay = root / "swift-map.json"

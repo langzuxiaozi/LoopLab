@@ -50,6 +50,7 @@ final class Home: UIViewController {
 - 当前限制为 ASCII 变量名，跳过同一声明路径的同名变量、多变量声明、带属性包装器的声明、普通闭包内部、条件编译块、工厂、隐式 .init 和自定义子类构造。不处理 Storyboard、XIB 或属性 setter 溯源。
 - 对上述立即执行的 lazy 闭包，只处理直接声明并在末尾显式返回的同一个 let 常量。圈选定位到内部 label 的构造行，结构键含外层属性名。带捕获列表、返回其他对象或闭包内的可变变量会被跳过。
 - 只在完整导入 UIKit 的文件启用。局部导入、私有辅助函数重名及 @inlinable 等不允许引用私有函数的上下文保留原代码。SwiftSyntax 没有完整的跨模块类型解析，遇到跨文件复杂重载仍需以 Xcode 编译为准。
+- 保留 `@frozen` 结构体直接声明的存储属性初始值，避免调用文件私有辅助函数。检查当前函数、初始化方法和闭包的形参是否遮蔽调用名。见[类型检查与分片索引实验](build-index.md)。
 - 仅在虚拟文件中包装构造调用，返回原实例，不重复求值，不修改 accessibilityIdentifier。已有业务 ID 优先。Swift 结构键包含相对路径、所属声明、变量名和控件类型。手机仅接收其摘要和 site。
 - 仅在 iOS 17 及以上主线程绑定。精确位置指向变量名，按安装索引、结构键、原文件摘要和 UTF-8 列核验。多次创建的可见实例标为歧义。唯一创建锚点仍须手动确认复拍。
 
@@ -61,7 +62,7 @@ final class Home: UIViewController {
 
 - `coveredFiles / totalFiles` 统计已开启语言中，至少有一个创建插桩点的文件数与已登记宿主源码文件数之比。分母包含没有 UIKit 控件的文件。`anchors` 是静态插桩点数，运行时可能因类型检查或业务 ID 优先而不采用。
 - `outcome` 为 `complete` 表示映射阶段结束，后续编译、安装和运行另行验证。`failed` 时数字可能不完整。`unregistered` 或 `noSourceRoot` 表示缺少宿主登记或源码根目录。
-- `skipped` 分文件和全局汇总诊断次数。缺少工具或参数时检查 `missingSwiftParser`、`missingArguments`、`clangError`。Swift 解析与兼容性问题见 `syntaxError`、`noFullUIKitImport`、`helperConflict`、`shadowedType`、`unsupportedContext`。重复声明见 `duplicateName`。无法确认的 OC 类型、宏或过短语句见 `unverifiedViewType`、`macroOrContext`、`shortStatement`。无已支持构造且无具体诊断时标记为 `noSupportedCreation`。
+- `skipped` 分文件和全局汇总诊断次数。缺少工具或参数时检查 `missingSwiftParser`、`missingArguments`、`clangError`。Swift 解析与兼容性问题见 `syntaxError`、`noFullUIKitImport`、`helperConflict`、`shadowedType`、`frozenStorage`、`unsupportedContext`。重复声明见 `duplicateName`。无法确认的 OC 类型、宏或过短语句见 `unverifiedViewType`、`macroOrContext`、`shortStatement`。无已支持构造且无具体诊断时标记为 `noSupportedCreation`。
 - 混编测试中 3 个文件有 2 个生成映射，共 7 个插桩点，未提供参数的第三个文件标记为 `missingArguments`。
 
 ## 验证

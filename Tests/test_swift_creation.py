@@ -36,6 +36,24 @@ final class Home {
     }
 }
 """
+# 这些声明单独编译均合法。对比程序同时放一个可安全包装的构造器，
+# 避免“整份文件全跳过”也误报测试通过。
+CONTEXTS = """import UIKit
+@frozen public struct Card { public let title = UILabel() }
+func make(_ UILabel: () -> UIKit.UILabel) -> UIView {
+    let title = UILabel()
+    return title
+}
+func wrap(_ factory: () -> UILabel) -> UILabel {
+    let make = { (UILabel: () -> UIKit.UILabel) in
+        let child = UILabel()
+        return child
+    }
+    return make(factory)
+}
+class Other { let safe = UILabel() }
+"""
+
 PATH = Path("Home.swift")
 OPTION = "LOOPLAB_SWIFT_UIKIT_CREATION"
 
@@ -187,6 +205,13 @@ struct Page: View {
             self.assertEqual([next(iter(d)) for d in diagnostics],
                              ["unsupportedContext", "noFullUIKitImport", "helperConflict", "shadowedType",
                               "unsupportedContext", "unsupportedContext", "syntaxError"])
+            diagnostics = []
+            contexts, = instrument.parse(self.root, [CONTEXTS], uikit=True, diagnostics=diagnostics)
+            self.assertEqual([row["owner"][-1] for row in contexts], ["safe"])
+            self.assertEqual(diagnostics, [dict(frozenStorage=1, shadowedType=2)])
+            guarded, _ = instrument.transform(Path("Contexts.swift"), CONTEXTS.encode(), contexts, b"")
+            (self.root/"Original.swift").write_text(CONTEXTS)
+            (self.root/"Guarded.swift").write_bytes(guarded)
             records, = instrument.parse(self.root, [mixed], uikit=True)
             data, entries = instrument.transform(PATH, mixed.encode(), records, b"// SwiftUI helper")
             self.assertEqual({e.get("token") for e in entries.values()}, {None, "button", "icon"})
@@ -262,6 +287,8 @@ precondition(loopLabCreation(view) == nil && view.accessibilityIdentifier == "bu
             common.command([compiler, "-warnings-as-errors", "-I", ".", *args], cwd=self.root)
 
         compile_swift("-emit-module", "-emit-object", "-parse-as-library", "UIKit.swift")
+        for path in ("Original.swift", "Guarded.swift"):
+            compile_swift("-typecheck", path)
         compile_swift("-emit-module", "-emit-object", "-parse-as-library", "-enable-testing",
                       "-module-name", "LoopLabMarkup", "-DDEBUG", "-DLOOPLAB_TARGET_SCOPE",
                       ROOT/"Overlay/ObjCAnchor.swift", "-o", "Anchor.o")

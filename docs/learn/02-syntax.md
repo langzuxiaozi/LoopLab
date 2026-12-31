@@ -64,6 +64,8 @@ while let member = root.calledExpression.as(MemberAccessExprSyntax.self) {
 
 [parse](../../Tools/instrument.py#L43-L70) 通过 `xcrun` 找到当前 Swift 工具链，从它的 `lib/swift/host` 加载 SwiftParser 和 SwiftSyntax。辅助程序缓存键包含解析程序源码、工具链路径和版本。业务 App 无需链接语法库。[批处理入口](../../Tools/instrument.py#L171-L210)按文件分批送入文本，避免每个文件都启动一次进程。
 
+[逐文件解析缓存](../../Tools/swift_cache.py)把工具链和解析器指纹、UIKit 实验开关、文件原始字节一起纳入键。相同输入可以复用语法位置和跳过原因。只有本批未命中的输入才交给 SwiftParser，最后按原始顺序合并。路径尚未进入语法树，因此两份内容相同的文件能共用语法记录，随后仍各自生成自己的位置键。
+
 [collect](../../Tools/Sites.swift#L320-L358) 用 `Parser.parse(source:)` 生成保留源码细节的语法树。有语法错误就跳过该文件。导入 SwiftUI 时运行第一组访问器，启用 UIKit 实验后再检查完整的 `import UIKit` 和辅助函数命名冲突。两组访问器可以处理同一个文件。
 
 返回的 [Site](../../Tools/Sites.swift#L7-L28) 是一组坐标和声明信息。读写两端要对字段含义达成一致。

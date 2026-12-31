@@ -2,10 +2,9 @@
 from collections import defaultdict
 import hashlib
 import io
-import json
 import re
 
-from common import valid_id
+import site_index
 from ticket_protocol import ambiguous
 
 
@@ -14,17 +13,7 @@ from ticket_protocol import ambiguous
 # 分别查询新旧安装的索引，比较两次记录的声明身份。
 def installation_index(root, installation):
     # 手机只提供安装 UUID。索引路径由 Mac 构造，索引内的文件名也只用于查内存字典。
-    if not valid_id(installation):
-        return {}
-    path = root / "sources" / (installation + ".json")
-    try:
-        if path.resolve() != path or not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
-            return {}
-        data = json.loads(path.read_bytes())
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError, RuntimeError):
-        # 旧版未生成索引、缓存已删除或损坏均只丢失精确定位，仍可正常领取和查看标注。
-        return {}
+    return site_index.read(root, installation)
 
 
 def is_creation(entry):
@@ -42,7 +31,10 @@ def verified_site(index, site, identifier):
         # 旧格式只记录显式标识，不能把缺少版本和结构键的缓存当成新构造词证据。
         return entry if isinstance(entry, dict) and "constructor" not in entry and "objcAnchor" not in entry and "swiftAnchor" not in entry else None
     entries = index.get("sites")
-    if type(index["version"]) is not int or index["version"] != 2 or not isinstance(entries, dict):
+    version = index["version"]
+    if type(version) is not int or not (
+            (version == 2 and isinstance(entries, dict))
+            or (version == 3 and isinstance(entries, site_index.ShardedSites))):
         return None
     entry = entries.get(site)
     parts = entry.get("parts") if isinstance(entry, dict) else None
