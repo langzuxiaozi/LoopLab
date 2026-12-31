@@ -48,19 +48,30 @@ flowchart TD
     I -->|退回一条| F
 ```
 
-跟读时可以同时打开三处代码。先在 [`instrument.transform`](../../Tools/instrument.py#L87-L151) 看 `site` 怎样写入标记和索引，再从 [`LLElement`](../../Shared/Wire.swift#L3-L15) 找出手机带回的字段，最后到 [`_exact`](../../Tools/source_locations.py#L100-L149) 看 Mac 如何重新验证。这个短键贯穿三处代码。只有结合具体安装和当前源码，才能把它解释成文件里的一个位置。
+跟读时可以同时打开三处代码。先在 [`instrument.transform`](../../Tools/instrument.py#L92-L156) 看 `site` 怎样写入标记和索引，再从 [`LLElement`](../../Shared/Wire.swift#L14-L43) 找出手机带回的字段，最后到 [`_exact`](../../Tools/source_locations.py#L93-L142) 看 Mac 如何重新验证。这个短键贯穿三处代码。只有结合具体安装和当前源码，才能把它解释成文件里的一个位置。
 
 ## 需要准备什么
 
 | 想验证的内容 | 环境和边界 |
 | --- | --- |
 | 每章的基础实验 | 在 macOS 或 Linux 的仓库根目录使用 Bash 或 Zsh，建议 Python 3.10 以上。每章都能先做一项不连设备、不调用模型的练习。手工构造语法记录或票据的地方会标明 |
-| 真实 Swift 解析 | 第 2 章的 SwiftParser 实验和第 4 章的 `Tests/verify_sites.py` 需要可通过 `xcrun` 找到、带 SwiftParser 的 Swift 工具链。解析通过仍需另做宿主编译 |
+| 真实 Swift 解析 | 第 2 章的 SwiftParser 实验和第 4 章的 `Tests/verify_sites.py` 需要带 SwiftParser 的 Swift 工具链。macOS 使用 `xcrun`，Linux 实验从 PATH 查找 `swiftc`。解析通过仍需另做宿主编译 |
 | UIKit 无 ID 创建定位 | 两种语言的实验各自默认关闭。[Swift/UIKit](../swift-uikit-creation.md) 单独开启无需 libclang。[Objective-C](../objc-creation-experiment.md) 需要匹配的 Python 绑定、libclang 和逐文件编译参数清单，当前需手工提供 |
 | Xcode、模拟器与真机 | 按[配置指南](../guide.md)准备 Mac 和专用工程副本。未签名构建检查编译与链接。真机还需签名、配对、安装和交互，离线测试覆盖不到这些步骤 |
 | 实际让 Codex 修复 | 仅在可分享截图、代码和日志的测试工程上授权。执行修复会写入业务源码，可能使用账号额度。离线状态机实验不需要授权 |
 
 示例中的源码链接按本分支的文件位置编写。跟读中如果行号不同，用函数名和相邻代码核对。运行单元测试时请查看末尾的 `skipped`。缺少工具链时，某些测试会跳过，输出 `OK` 也要确认实际执行了哪些测试。
+
+## 从一次故障追到代码
+
+| 现象 | 先做哪个对照 | 延伸阅读 |
+| --- | --- | --- |
+| 只改一个标题，为什么不是所有文件都重新解析 | 第 2、3 章区分语法缓存、编译输入和安装索引 | [增量解析与索引分片](../build-index.md) |
+| 两个同名价格标签交换位置 | 第 4 至 6 章对照业务 ID、创建来源与实例歧义 | [同名标签的测试](../../Tests/ViewportChecks.swift) |
+| 两个文件只写入第一个 | 第 7 章核对原件、目标字节与写回进度 | [中断后恢复](../write-recovery.md) |
+| 手机已经打开新包，Mac 却还在等待 | 第 8 章查构建号、启动凭证和轮次 | [状态与本机诊断](../reliability.md) |
+
+装有 Swift 编译器时，从仓库根目录运行 `python3 -B Tests/verify_protocol.py`。macOS 使用 Xcode 的 `xcrun`，Linux 需要在 `PATH` 中找到 `swiftc`。它让 Swift 与 Python 交换同一份票据和验收决定，检查旧版中文角色与新版结构字段，并验证「未验证」不会增加「已接受」的数量。更完整的分层检查见[持续集成说明](../ci.md)。
 
 ## 综合练习　交付一份可以复查的修改记录
 

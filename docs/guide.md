@@ -68,9 +68,15 @@ Open the travel guide (旅行指南), tap the pencil, mark the heading and save 
 
 The regular workbench uses `.loop/`. The phone launcher, project MCP and dedicated session use `.loop/phone/`. Stop the listener and let active tasks finish before switching. Screenshots, notes, history, source excerpts and enabled diagnostics may reach a model provider. Use synthetic data. Keep local queues, signing assets, machine settings and transcripts private.
 
+## 排障与恢复 / Recovery
+
+在当前工作台的目录下执行 `Tools/loop diagnostics`，真机工作台用 `LOOPLAB_DATA="$PWD/.loop/phone" Tools/loop diagnostics`。只读摘要按阶段显示最近 64 条耗时和结果。源码只写回一部分时，先[核对进度与人工修改](write-recovery.md)。启动回执超时时，先打开对应 App 并同步。详见[状态与恢复示例](reliability.md)。
+
+Run the diagnostic command for the same workbench that launched the build. After a launch timeout, open the matching app and sync before retrying. Check local edits and saved progress before resuming interrupted file writes.
+
 ## Checks
 
-在仓库根目录运行。以下检查不会安装 App 或调用模型。集成检查需要完整 Xcode，混编规模测试另需 Ruby 和 `xcodeproj`。
+参见[分层回归与运行环境](ci.md)和[五万创建点压力实验](build-index.md)。在仓库根目录运行。以下检查不会安装 App 或调用模型。集成检查需要完整 Xcode，混编规模测试另需 Ruby 和 `xcodeproj`。
 
 Run from the repository root. These checks do not install an app or invoke a model. Integration checks require full Xcode. The mixed-language stress test also needs Ruby with the `xcodeproj` gem.
 
@@ -79,7 +85,9 @@ Run from the repository root. These checks do not install an app or invoke a mod
 Tools/mcp-call quare_settings '{}'
 /usr/bin/python3 -B Tests/verify_batch_ui.py
 /usr/bin/python3 -B Tests/verify_guide.py
+/usr/bin/python3 -B Tests/verify_protocol.py
 /usr/bin/python3 -B Tests/verify_sites.py
+/usr/bin/python3 -B Tests/verify_build_index.py
 /usr/bin/python3 -B Tests/verify_store.py
 /usr/bin/python3 -B Tests/verify_viewport.py --build-only
 /usr/bin/python3 -B Tests/verify_targets.py
@@ -91,7 +99,7 @@ Tools/mcp-call quare_settings '{}'
 | --- | --- |
 | 找不到目标 / Target missing | 选择工作区和共享 Scheme，多目标时指定 App Target。Use the workspace and a shared scheme, then select the app target explicitly. |
 | 队列为空 / Empty inbox | 核对设备、工作台和发送状态。Verify the device, the workbench data directory and whether drafts were sent. |
-| 复拍等待 / Capture pending | 解锁设备，手动回到同一页面并核对。Unlock the device and return to the matching screen. |
+| 复拍等待 / Capture pending | 手动回原页核对。目标已删除时可放弃本轮复拍，记为未验证。Return to the screen or end an impossible capture as unverified. |
 | 自动处理未启动 / No automatic pickup | 检查安装回执、项目 MCP 信任和专用线程。Check the launch receipt, project trust and dedicated thread. |
 
 `Tools/test-plain` 和 `Tools/test-voyage` 会安装测试 App，仅传入专用模拟器的 UDID。`Tests/verify_market.py` 需要使用者自行生成的四页真机批次记录。仓库不含真机回执。

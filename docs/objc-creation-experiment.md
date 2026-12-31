@@ -36,7 +36,9 @@ for name in Market Bookshelf; do
 done
 ```
 
-未加载 Python clang 包时 OC 实验测试跳过。加载后在 Swift 6.0.3 环境中全量 298 项中 297 项通过，包括 13 项 OC 创建定位测试。唯一报错为 `test_market.MarketTests.test_real_target_membership` 缺少 `/usr/bin/plutil`，基线 280 项中也只有该项报错。VFS 与 imacros 测试使用真实 JSON 清单和 libclang，模拟宿主源码选择，检查实际 AST 中的两次绑定调用。ARC/MRC 验证使用最小 Objective-C 类型声明。
+未加载 Python clang 绑定时，依赖它的 OC 实验测试会跳过。Linux 上以 Swift 6.0.3 搭配 libclang 19 和 clang 19.1.7 绑定，以及 [CI 使用的 libclang 18.1.1](ci.md) 分别运行，均通过 330 项全量测试，其中含 14 项 OC 创建定位测试。Linux 使用 Swift Foundation 读取 Market 的真实工程文件，macOS 仍由系统 plutil 转换。VFS 和 imacros 测试使用真实 JSON 清单和 libclang，模拟宿主源码选择，检查实际 AST 中的绑定调用。ARC/MRC 验证使用最小 Objective-C 类型声明。
+
+`objc_root_class` 是声明根类的属性。libclang 18 能返回它的节点编号 431，但部分 Python 绑定无法将编号转换成枚举。[节点读取函数](../Tools/objc_creation.py)仅在此特定属性解码失败时允许继续。其他未知节点会停止实验映射，防止漏掉同名声明。重复业务 ID 和创建锚点的复拍限制见[状态与排障](reliability.md)。
 
 两次样例构建均在调用 xcodebuild 时停止。Linux 未验证 Xcode、Swift/UIKit 编译链接、签名、安装或真机行为。
 

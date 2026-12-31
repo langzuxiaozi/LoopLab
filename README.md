@@ -62,6 +62,12 @@ open .build/LoopLab.app
 - **页面恢复**　优先使用可校验的浏览状态和应用提供的只读入口。无法确认时需手动回到页面。跨页复拍可能重新启动 App，不自动重放业务点击。
 - **数据与费用**　标注可能包含完整页面、源码位置和诊断信息。启用 Codex 后，相关内容可能发送给模型服务并消耗账号额度。仅在允许分享的测试数据上使用。
 
+## 遇到问题时从哪里查
+
+- **无法复拍**　重复的主控件仍可用于提问。修复请重新圈选唯一目标。原控件已删除时，可在手机或 Mac 选择「放弃本轮复拍」，保留修改和历史，结果记为未验证。
+- **构建或安装中断**　用 `Tools/loop diagnostics` 查看当前工作台的阶段耗时和失败类型。真机工作台请运行 `LOOPLAB_DATA="$PWD/.loop/phone" Tools/loop diagnostics`。参见[状态与排障](docs/reliability.md)和[写回恢复](docs/write-recovery.md)。
+- **跟着测试读源码**　从[大工程索引与单文件解析实验](docs/build-index.md)了解五万个创建点的处理，再看[Linux 与 macOS 回归检查](docs/ci.md)各自覆盖哪些环节。
+
 ## 技术实现与开发记录
 
 [在 iPhone 上圈选界面，让 Codex 改代码，再回到原页验收](docs/articles/how-looplab-works.md)

@@ -21,7 +21,7 @@ flowchart TD
 
 ## 1. 同一个路径，怎样读到另一份内容
 
-编译器打开文件时，可以通过 LLVM 的虚拟文件系统（VFS）查找路径。Overlay 给这层查找额外提供一个映射表。下面是 [swift-map.json 的写入逻辑](../../Tools/instrument.py#L331-L338)对应的一份示意数据，路径经过简化。
+编译器打开文件时，可以通过 LLVM 的虚拟文件系统（VFS）查找路径。Overlay 给这层查找额外提供一个映射表。下面是 [swift-map.json 的写入逻辑](../../Tools/instrument.py#L336-L343)对应的一份示意数据，路径经过简化。
 
 ```json
 {
@@ -41,7 +41,7 @@ flowchart TD
 
 另一份 JSON 是 `sources/<build>.json`。小工程的版本 2 直接用 `sites` 保存原文件、行列、源码摘要等信息。大工程的版本 3 在这里放清单，按位置键前缀找到对应分片。前者回答“这次编译打开哪个文件”，后者回答“设备报告的位置对应哪份原文”。索引可以在 Xcode 开始编译前就生成，因此不能用它证明 App 已经包含新标记。
 
-[swift_flags](../../Tools/instrument.py#L265-L288) 是两种语言的共同入口。它要求存在 `sourceRoot`，并向 [scoped_sources](../../Tools/target_scope.py#L261-L286) 请求 `app_only=True`。已登记的多模块工程只取宿主成员，组件可以参与静态检索而不参与本轮注入。未登记时仍有原来的 SwiftUI 扫描路径，Swift UIKit 和 OC 创建实验均不据此扩大范围。没有可用条目时返回空参数列表，第 1 章的两个链接输入仍由[调用方](../../Tools/target.py#L489-L496)单独添加。
+[swift_flags](../../Tools/instrument.py#L270-L292) 是两种语言的共同入口。它要求存在 `sourceRoot`，并向 [scoped_sources](../../Tools/target_scope.py#L261-L286) 请求 `app_only=True`。已登记的多模块工程只取宿主成员，组件可以参与静态检索而不参与本轮注入。未登记时仍有原来的 SwiftUI 扫描路径，Swift UIKit 和 OC 创建实验均不据此扩大范围。没有可用条目时返回空参数列表，第 1 章的两个链接输入仍由[调用方](../../Tools/target.py#L506-L514)单独添加。
 
 ## 2. Swift 为什么采用插入操作
 
@@ -53,7 +53,7 @@ Text("杭州漫游").font(.headline).__ll6View("位置与行号", "结构键")
 
 原始文件里已有两个可靠坐标，一个在 `Text` 开头，一个在 `.font(.headline)` 末尾。前者参与计算位置编号，后者负责插入。对 Swift UIKit 的 `let price = UILabel()` 则要分别在 `UILabel()` 的前后插入包装函数起点和附加参数。直接替换整个父表达式可能覆盖子控件已有的编辑。
 
-[transform 末尾的拼接循环](../../Tools/instrument.py#L145-L168)如下。
+[transform 末尾的拼接循环](../../Tools/instrument.py#L150-L173)如下。
 
 ```python
 parts, offset = [], 0
@@ -68,13 +68,13 @@ for start, end, data in sorted(edits):
 
 循环后补上剩余原文，按需追加 [SwiftUI 辅助定义](../../Tools/Marker.swift)或 [UIKit 辅助定义](../../Tools/UIKitMarker.swift)。原业务部分保留原来的换行，插入点之后的列号可能变化，文件总长度也会增加。读索引时要回到原文核对。
 
-[写入前的检查](../../Tools/instrument.py#L299-L318)会拒绝重复位置、指向其他路径的链接和与解析快照不一致的当前原文。这样，即使有人在解析结束后保存了新版本，也不会用旧坐标悄悄覆盖新内容。副本内容相同时跳过重写，减少无意义的时间戳变化。
+[写入前的检查](../../Tools/instrument.py#L304-L323)会拒绝重复位置、指向其他路径的链接和与解析快照不一致的当前原文。这样，即使有人在解析结束后保存了新版本，也不会用旧坐标悄悄覆盖新内容。副本内容相同时跳过重写，减少无意义的时间戳变化。
 
 ## 3. OC 为什么要把语句压成短宏
 
 [Market 的标题与价格](../../Market/Market/ProductController.m#L28-L35)展示了两种需求。标题要在原有 ID 赋值执行后记录当前值。价格没有 ID，要在声明执行后记录刚创建的对象。OC 还要顾及依赖扫描和预处理所看到的字节偏移，替身中的语句必须与原语句等长。
 
-[创建定位器](../../Tools/objc_creation.py#L172-L191)给每条局部声明生成 `LLC_` 加 16 位十六进制位置编号。实例变量的赋值可能短到只有 `_v=[UIView new];` 这 16 字节。于是同样的 64 位位置编号用 13 个 Base32 字符表示，加上前缀 `LL` 和分号刚好 16 字节。再短就跳过。替换在[这一行](../../Tools/objc_creation.py#L219-L235)完成。
+[创建定位器](../../Tools/objc_creation.py#L185-L204)给每条局部声明生成 `LLC_` 加 16 位十六进制位置编号。实例变量的赋值可能短到只有 `_v=[UIView new];` 这 16 字节。于是同样的 64 位位置编号用 13 个 Base32 字符表示，加上前缀 `LL` 和分号刚好 16 字节。再短就跳过。替换在[这一行](../../Tools/objc_creation.py#L232-L248)完成。
 
 ```python
 mapped[begin:end] = macro.ljust(end-begin-1) + b";"
@@ -98,14 +98,14 @@ price.text = TidePriceString([self.product[@"cents"] integerValue]);
 
 上章的 Swift 语法缓存只负责提取语法位置。试着设想只改了 `Marker.swift`，业务文件原文和语法位置都没变，实际交给编译器的副本却已经变化。因此即使语法缓存命中，也要重新计算映射内容摘要。可用[大工程增量实验](../build-index.md)比较语法解析和编译缓存各自观察的输入。
 
-[每个文件贡献两项数据](../../Tools/instrument.py#L310-L318)，分别是带终止符的原路径与完整副本的固定长度摘要。
+[每个文件贡献两项数据](../../Tools/instrument.py#L315-L323)，分别是带终止符的原路径与完整副本的固定长度摘要。
 
 ```python
 inputs_digest.update(str(original).encode() + b"\0")
 inputs_digest.update(hashlib.sha256(content).digest())
 ```
 
-摘要还包括 OC 宏头文件和必要的路径别名。安装 UUID 刻意留在外面。[最终参数](../../Tools/instrument.py#L339-L356)沿用第 1 章的范围键，只给宿主追加以下选项。
+摘要还包括 OC 宏头文件和必要的路径别名。安装 UUID 刻意留在外面。[最终参数](../../Tools/instrument.py#L344-L361)沿用第 1 章的范围键，只给宿主追加以下选项。
 
 | 编译器 | 参数示意 | 作用 |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ inputs_digest.update(hashlib.sha256(content).digest())
 
 `-imacros` 还有一个优点。它只保留宏，避免抢占工程用于查找预编译头 `.gch` 的首个 `-include`。因此绑定函数的声明要写进会被展开的宏体，放在头文件普通文本中会被丢掉。
 
-另一类故障在全新构建也会出现。Xcode 可能使用 `/tmp/...`，映射里却写着 `/private/tmp/...`。[路径补齐函数](../../Tools/instrument.py#L213-L236)根据 `SRCROOT` 或 `PROJECT_DIR` 找到物理根目录，只给已在映射里的成员补充别名，逐一确认仍指向同一文件。别名也参与摘要，避免继续复用旧映射。
+另一类故障在全新构建也会出现。Xcode 可能使用 `/tmp/...`，映射里却写着 `/private/tmp/...`。[路径补齐函数](../../Tools/instrument.py#L218-L241)根据 `SRCROOT` 或 `PROJECT_DIR` 找到物理根目录，只给已在映射里的成员补充别名，逐一确认仍指向同一文件。别名也参与摘要，避免继续复用旧映射。
 
 ## 动手实验　只变解析结果，观察编译参数
 
@@ -164,9 +164,11 @@ with TemporaryDirectory() as tmp, patch.dict(os.environ, {
 PY
 ```
 
-前两列分别是索引条目数和副本第二行里的调用数，预期依次为 `1 1`、`2 2`、`2 2`。试试去掉 `splitlines()[1]`，你会多算一次，因为[追加的辅助定义](../../Tools/Marker.swift#L30-L40)自己也调用了这个方法。末列显示摘要末尾 12 位，应先变一次，再保持不变。临时目录路径也参与计算，跨次启动脚本无需比较具体数字。
+前两列分别是索引条目数和副本第二行里的调用数，预期依次为 `1 1`、`2 2`、`2 2`。试试去掉 `splitlines()[1]`，你会多算一次，因为[追加的辅助定义](../../Tools/Marker.swift#L31-L40)自己也调用了这个方法。末列显示摘要末尾 12 位，应先变一次，再保持不变。临时目录路径也参与计算，跨次启动脚本无需比较具体数字。
 
 若索引与副本一致，App 里却找不到对应标记，先对照真实编译命令中的路径与 `roots[].name`，再比较两轮编译条件。装有 Xcode 的 Mac 可进一步阅读并运行 `python3 -B Tests/verify_incremental.py`。[这项验收](../../Tests/verify_incremental.py#L15-L55)在 `.build` 下复制 Voyage，连续执行旧规则、新规则和重复构建，检查未签名主程序及可能存在的 `Voyage.debug.dylib` 中是否包含本轮位置与标题键。上面的 Python 实验只验证输入变化，无法替代这一步。
+
+**检查一次失败的构建。** 将[阶段记录](../../Tools/operation_log.py)中的 `mapping` 与 `xcodebuild` 分开看。前者失败，先看源码快照和索引能否写入。前者成功而后者失败，再看编译诊断。若已经完成映射，清理语法缓存也不会改变同一份源码里的类型错误。
 
 **思考题**　如果只对 `swift-map.json` 本身计算摘要，为什么可能重现开头的故障？
 

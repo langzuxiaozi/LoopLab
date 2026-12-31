@@ -54,7 +54,7 @@ final class Home: UIViewController {
 - 仅在虚拟文件中包装构造调用，返回原实例，不重复求值，不修改 accessibilityIdentifier。已有业务 ID 优先。Swift 结构键包含相对路径、所属声明、变量名和控件类型。手机仅接收其摘要和 site。
 - 仅在 iOS 17 及以上主线程绑定。精确位置指向变量名，按安装索引、结构键、原文件摘要和 UTF-8 列核验。多次创建的可见实例标为歧义。唯一创建锚点仍须手动确认复拍。
 
-创建或重复实例票据必须携带 site。重复实例不能生成匹配证明。创建票据需要同时核对原安装和本轮安装的索引，并手动确认。原索引已清理时需要重新圈选。普通旧票据保持兼容。
+创建锚点必须携带 `site`。已有业务 ID 的 UIKit 控件即使没有 `site`，也要检查重复实例。主元素重复时仍可提问，修复需重圈唯一目标。旧客户端已经发来的歧义修复安装后会标为未验证。创建票据需要同时核对原安装和本轮安装的索引，并手动确认。原索引已清理时需要重新圈选。详见[身份字段和复拍状态](reliability.md)。
 
 ## 查看 Swift 和 OC 的覆盖率
 
@@ -73,6 +73,6 @@ python3 Tests/verify_sites.py
 python3 -m unittest discover -s Tests -v
 ```
 
-Linux 使用 Swift 6.0.3、SwiftParser、SwiftSyntax、libclang 19 和 Python clang 19.1.7。5 项 Swift 创建定位测试和 13 项 OC 创建定位测试通过。VFS 测试使用真实 Swift 编译器和项目绑定代码，模拟已登记源码范围，以测试模块替代 UIKit 和 Objective-C 关联存储。原 SwiftUI 样例通过，Linux 上用本地启动脚本将 xcrun 的 Swift 编译器查找和调用转给 swiftc。全量 298 项中 297 项通过，test_market.MarketTests.test_real_target_membership 因缺少 /usr/bin/plutil 报错。
+Linux 使用 Swift 6.0.3、SwiftParser、SwiftSyntax，配合 libclang 19 和 Python clang 19.1.7 或 [CI 的 libclang 18.1.1](ci.md)。两套环境全量各通过 330 项，包含 5 项 Swift 创建定位和 14 项 OC 创建定位测试。VFS 测试使用真实 Swift 编译器和项目绑定代码，模拟已登记源码范围，以测试模块替代 UIKit 和 Objective-C 关联存储。Linux 测试直接定位 swiftc，并用 Swift Foundation 读取 Market 工程，macOS 继续使用 xcrun 和 plutil。
 
 Market 和 Bookshelf 的 check-device-build 在 Linux 缺少 xcodebuild 时停止。仍需在 Mac 上验证 Xcode、真实 UIKit、Swift 绑定符号链接及真机运行。建议分别圈选上述两个控件，设置业务 ID 后复测，再移动源码行和重复创建同一控件，核对过期位置、实例歧义和手动复拍。

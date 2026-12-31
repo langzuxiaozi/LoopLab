@@ -62,6 +62,12 @@ The first command builds the workbench. The second prints the path of an unsigne
 - **Returning to a screen.** LoopLab checks navigation state and approved read-only routes. You may need to navigate back manually. Capturing multiple pages can relaunch the app. LoopLab does not replay business actions.
 - **Data and usage.** A note can contain a full-screen capture, source locations and diagnostic context. Enabling Codex can send relevant data to a model service and use account credits. Only use test data you can share.
 
+## Troubleshooting
+
+- If several visible instances share the primary identity, you can still ask a question. Select a unique target for a fix. If a changed control no longer exists, choose 放弃本轮复拍 on the phone or Mac to keep the edits and close that capture as unverified.
+- Run `Tools/loop diagnostics` for local timing and error categories. For the phone workbench, run `LOOPLAB_DATA="$PWD/.loop/phone" Tools/loop diagnostics`.
+- See the Chinese guides to [state transitions and recovery](docs/reliability.md), [interrupted file writes](docs/write-recovery.md), [large indexes and incremental parsing](docs/build-index.md) and [CI coverage](docs/ci.md).
+
 ## Implementation notes
 
 [From an iPhone annotation to a Codex edit and back to the same screen](docs/articles/how-looplab-works.md) (in Chinese)
