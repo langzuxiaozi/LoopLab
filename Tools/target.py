@@ -286,6 +286,10 @@ class Target:
             stamp = source_stamp(self.c)
         status("编译标注组件与 Debug 应用…")
         app = compile_overlay(self.c, self.root, build, b["FULL_PRODUCT_NAME"], allow_provisioning)
+        # 构建会耗时，Xcode 并不持有工作台的锁。若期间开发者已撤销修改，
+        # 既不能继续覆盖设备，也不能让迟到回执替变更后的源码背书。
+        if before_launch is not None and source_stamp(self.c) != stamp:
+            raise Problem("构建期间业务源码已变化，请检查当前版本后重试安装")
         status("正在向所选设备安装，并核对新进程的启动回执…")
         # 失败的尝试独立留档，绝不拿上一次成功回执冒充当前安装。
         attempt = dict(id=build, bundle=self.bundle, target=self.udid, at=time.time())

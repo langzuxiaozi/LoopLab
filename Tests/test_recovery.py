@@ -214,3 +214,16 @@ class RecoveryTests(Sandbox):
         self.assertEqual(request("sync")["state"], "buildFailed")
         self.assertEqual(self.report(uid)["state"], "failed")
         self.assertEqual(self.compiler.call_count, 2)
+
+    def test_edit_during_compile_preserves_previous_installation(self):
+        uid = self.write_ticket()
+        previous = common.read(self.device.root / "attempt.json")
+        def concurrent_edit(*_):
+            self.source.write_text("let human = 3\n")
+            return self.root / "Cart.app"
+        self.compiler.side_effect = concurrent_edit
+        with self.assertRaisesRegex(common.Problem, "构建期间"):
+            self.q.run()
+        self.launch.assert_not_called()
+        self.assertEqual(self.report(uid)["state"], "failed")
+        self.assertEqual(common.read(self.device.root / "attempt.json"), previous)
