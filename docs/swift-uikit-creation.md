@@ -75,4 +75,6 @@ python3 -m unittest discover -s Tests -v
 
 Linux 使用 Swift 6.0.3、SwiftParser、SwiftSyntax，配合 libclang 19 和 Python clang 19.1.7 或 [CI 的 libclang 18.1.1](ci.md)。两套环境全量各通过 330 项，包含 5 项 Swift 创建定位和 14 项 OC 创建定位测试。VFS 测试使用真实 Swift 编译器和项目绑定代码，模拟已登记源码范围，以测试模块替代 UIKit 和 Objective-C 关联存储。Linux 测试直接定位 swiftc，并用 Swift Foundation 读取 Market 工程，macOS 继续使用 xcrun 和 plutil。
 
-Market 和 Bookshelf 的 check-device-build 在 Linux 缺少 xcodebuild 时停止。仍需在 Mac 上验证 Xcode、真实 UIKit、Swift 绑定符号链接及真机运行。建议分别圈选上述两个控件，设置业务 ID 后复测，再移动源码行和重复创建同一控件，核对过期位置、实例歧义和手动复拍。
+在 Mac 上按[两次安装的模拟器检查](ci.md#在模拟器上验证两次安装)验证真实 UIKit 和 Swift 绑定符号链接。测试单独编译 [Swift 标签](../Tests/Fixtures/Creation/SwiftLabel.swift)，覆盖安装后核对 `title` 的新行列、稳定的创建键和手动复拍证明。联合测试同时启用 OC 实验，因此需要 libclang。
+
+Market 和 Bookshelf 的 `check-device-build` 在 Linux 缺少 xcodebuild 时停止。真机上仍需分别圈选上述两个控件，设置业务 ID 后复测，再移动源码行和重复创建同一控件，核对过期位置、实例歧义和手动复拍。

@@ -42,6 +42,8 @@ done
 
 两次样例构建均在调用 xcodebuild 时停止。Linux 未验证 Xcode、Swift/UIKit 编译链接、签名、安装或真机行为。
 
+在 Mac 上可运行[两次安装的模拟器检查](ci.md#在模拟器上验证两次安装)。脚本为 [OC 标签](../Tests/Fixtures/Creation/OCLabel.m)明确指定模拟器 SDK、目标架构、头文件和 ARC 参数，核对 `price` 的创建行列、覆盖安装后的新位置和逐条手动复拍证明。参数只适用于该样例，业务工程仍需按下节准备清单。
+
 ## Mac 接入方式（待实机验证）
 
 实验入口由环境变量 `LOOPLAB_OBJC_AST_ARGUMENTS` 指向本机 JSON 文件。键是所选业务根目录下的 .m 相对路径，值是**针对当前目标真实翻译单元**的 libclang 解析参数数组（SDK、target、头文件、宏、ARC 等）；参数中不得包含编译器程序名、源文件路径、输出文件、插件、响应文件等。还可设置 `LOOPLAB_LIBCLANG` 指向与 Python bindings 匹配的 libclang.dylib。此清单需由本地实际 Xcode 编译参数整理，不能把示意参数直接用作生产工程。缺失文件条目保持旧定位方式，解析出错时停止实验构建。

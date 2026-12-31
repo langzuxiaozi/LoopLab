@@ -55,7 +55,8 @@ def run(sim, identifier, app):
         data = Path(command("xcrun", "simctl", "get_app_container", sim, identifier, "data"))
         command("xcrun", "simctl", "launch", sim, identifier)
         result = data / "Library/Caches/viewport.json"
-        deadline = time.monotonic() + 24
+        # 新建模拟器首次启动应用还要完成多轮异步布局，每轮 settle 最多等待 2.4 秒。
+        deadline = time.monotonic() + 75
         while not result.exists() and time.monotonic() < deadline:
             time.sleep(0.2)
         if not result.is_file():
@@ -66,6 +67,7 @@ def run(sim, identifier, app):
         # 原有 34 项位置与身份验证，8 项重复实例、8 项重排、5 项收件箱复拍和 11 项导航验证。
         if evidence["failure"] or len(evidence["passed"]) != 66:
             raise RuntimeError(evidence["failure"] or "验证项目数不符")
+        print("视口验证 66 项通过", flush=True)
     finally:
         command("xcrun", "simctl", "uninstall", sim, identifier)
 

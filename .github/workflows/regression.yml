@@ -57,7 +57,7 @@ jobs:
           Tools/build-mac
       - name: System Python tests including Objective-C AST
         run: |
-          # 仅这一轮测试加载临时依赖，不改系统 Python 或后续 Xcode 构建的环境。
+          # 仅 AST 单测与创建定位模拟器测试加载临时依赖，不改系统 Python。
           deps="$RUNNER_TEMP/looplab-clang"
           /usr/bin/python3 -m pip install --target "$deps" --only-binary=:all: libclang==18.1.1
           PYTHONPATH="$deps" /usr/bin/python3 -B -Werror Tests/ci_python.py
@@ -70,7 +70,7 @@ jobs:
         run: |
           /usr/bin/python3 -B Tests/verify_guide.py
           /usr/bin/python3 -B Tests/verify_batch_ui.py
-      - name: Compile the UIKit harness for the simulator
-        run: /usr/bin/python3 -B Tests/verify_viewport.py --build-only
       - name: Check target isolation in unsigned iPhoneOS builds
         run: /usr/bin/python3 -B Tests/verify_targets.py
+      - name: Run UIKit and cross-install Objective-C and Swift creation checks
+        run: PYTHONPATH="$RUNNER_TEMP/looplab-clang" /usr/bin/python3 -B -u Tests/run_simulator.py

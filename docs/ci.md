@@ -11,9 +11,24 @@
 | Ubuntu 24.04 | Python 3.12 全量测试，Swift 6.0.3，libclang 18.1.1 | OC 测试用真实编译器解析最小声明。安装后先创建 Clang 索引，动态库不匹配会立即报错。 |
 | Ubuntu 24.04 | Swift 与 Python 交换票据、Swift 存储检查、SwiftParser 定位和[五万创建点压力测试](build-index.md) | 检查加行后的回查、索引分片和仅一个文件改变时的增量解析。 |
 | macOS 15 | 默认 Xcode 构建工作台，系统 Python 全量测试，libclang 18.1.1，票据、存储和 SwiftParser | 在临时目录安装 Apple 芯片对应的绑定与动态库，使用 Mac 的 Objective-C 运行时解析 14 项 OC 创建定位用例。 |
-| macOS 15 | 旅行指南和批次展示模型、UIKit 测试应用编译、双 Target 无签名构建 | `--build-only` 检查模拟器 SDK 下的编译与链接。双 Target 检查实际产物中只有指定 App 被注入入口。 |
+| macOS 15 | 旅行指南和批次展示模型、双 Target 无签名构建 | 检查实际产物中只有指定 App 被注入入口。 |
+| macOS 15 | 在临时 iPhone 模拟器上运行两组 UIKit 检查 | 视口测试要求 66 项全部通过。创建定位测试另行核对 OC 和 Swift 标签在两次安装间的源码位置与复拍证明。 |
 
-工作流只请求仓库内容读取权限，检出后不保留凭据。工作台和模拟器应用在本机临时签名，无需个人证书。任务不部署、不启动模拟器、不连接手机、不调用模型。触摸选区、移动后复拍、真实签名与安装仍需单独验证。
+工作流只请求仓库内容读取权限，检出后不保留凭据。工作台和模拟器应用在本机临时签名，无需个人证书。任务不连接手机，也不调用模型。
+
+## 在模拟器上验证两次安装
+
+双 Target 检查后，[运行脚本](../Tests/run_simulator.py)选择已安装、与当前 Xcode 模拟器 SDK 兼容的 iOS 17 或更高版本正式运行时，创建并启动一台临时 iPhone。它只向新设备的 UDID 安装测试包，结束时尝试关闭并删除这台设备。找不到兼容运行时会报错。
+
+第一组运行[视口检查](../Tests/ViewportChecks.swift)，覆盖页签、列表锚点、选区、重复实例、重排、手动复拍和导航。即使该组失败，脚本仍会尝试第二组。任一组失败都会使整个步骤失败。
+
+第二组用[独立样例](../Tests/Fixtures/Creation)和临时工作台运行[创建定位检查](../Tests/verify_creation_simulator.py)。
+
+1. **首次安装**前，脚本用项目的虚拟文件映射分别编译 OC 和 Swift 源码。[测试应用](../Tests/CreationChecks.swift)截取 UIKit 窗口，按两个标签的边界各提交一条修复标注。两个标签的 `accessibilityIdentifier` 都应为空。Mac 从应用容器同步票据，按原文核对 `price` 和 `title` 的创建行列。
+2. 脚本将两处声明各下移一行，更新文案，用同一 Bundle ID 和新安装号**覆盖安装**，保留原票据和底图。结构键应保持稳定，`site` 应变化。旧票据不得精确命中新源码，新帧须能定位到新行。
+3. 确认两个标签均拒绝自动复拍后，测试在收件箱中**逐条打开详情**，触发「手动复拍」和「保存复拍」按钮。仅打开预览不能提交。保存后，Mac 用 `Queue.sync` 核对新截图、两版安装索引和每条标注的手动复拍证明，状态应停在待验收（`review`）。
+
+测试用固定改动模拟修复，直接触发按钮的 `.touchUpInside` 动作。手指圈选、实际工程编译参数的自动提取、开发签名和真机安装仍需另行验证。
 
 ## 如何确认 OC AST 测试确实执行了
 
@@ -40,7 +55,7 @@ python -B Tests/verify_sites.py
 python -B Tests/verify_build_index.py
 ```
 
-在安装完整 Xcode 的 Apple 芯片 Mac 上，先用 `xcodebuild -version` 和 `xcrun swiftc --version` 核对当前选择的工具链。下面只给全量测试进程指定临时依赖目录，后续 Xcode 步骤仍使用原环境。
+在安装完整 Xcode 的 Apple 芯片 Mac 上，用 `xcodebuild -version` 和 `xcrun swiftc --version` 核对工具链，用 `xcrun simctl list runtimes` 确认有兼容的 iOS 17 或更高版本运行时。只复现模拟器步骤时，执行下方创建 `deps`、安装 libclang 和运行 `Tests/run_simulator.py` 的三行即可，无需提前启动设备。
 
 ```bash
 Tools/build-mac
@@ -52,6 +67,8 @@ PYTHONPATH="$deps" /usr/bin/python3 -B -Werror Tests/ci_python.py
 /usr/bin/python3 -B Tests/verify_sites.py
 /usr/bin/python3 -B Tests/verify_guide.py
 /usr/bin/python3 -B Tests/verify_batch_ui.py
-/usr/bin/python3 -B Tests/verify_viewport.py --build-only
 /usr/bin/python3 -B Tests/verify_targets.py
+PYTHONPATH="$deps" /usr/bin/python3 -B -u Tests/run_simulator.py
 ```
+
+本地只检查视口测试包的编译、链接和临时签名时，可执行 `/usr/bin/python3 -B Tests/verify_viewport.py --build-only`。此命令不会启动模拟器或执行两组运行时检查。
