@@ -181,7 +181,7 @@ for statement in [b"_priceLabel = [UILabel new];",
 PY
 ```
 
-预期依次得到 `b'_priceLabel'`、`b'price'` 和 `None`。第一行无论放在哪个环境里，正则看到的字节都相同。真正区分这两种环境要用前面的 `var.referenced`。装有匹配版本的 libclang 与 Python 绑定时，可继续读[宏与局部变量遮蔽的测试](../../Tests/test_objc_creation.py#L181-L199)。
+预期依次得到 `b'_priceLabel'`、`b'price'` 和 `None`。第一行无论放在哪个环境里，正则看到的字节都相同。真正区分这两种环境要用前面的 `var.referenced`。装有匹配版本的 libclang 与 Python 绑定时，可继续读[宏与局部变量遮蔽的测试](../../Tests/test_objc_creation.py#L186-L204)。
 
 **再换一个作用域。** 把同名工厂改为函数的闭包形参，在函数体中调用 `UILabel()`。原调用可以通过类型检查，但把该形参当元类型传入辅助函数，可能让非逃逸闭包发生逃逸。对照[编译前后比较](../build-index.md)，找出访问器在何处放弃插桩。试着说出“跳过一处”和“整个宿主无法编译”分别会影响谁。
 

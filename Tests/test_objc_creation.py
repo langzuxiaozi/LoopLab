@@ -54,7 +54,12 @@ STUB = b"""__attribute__((objc_root_class))
 }
 @end
 """
-ARGS = ["-x", "objective-c", "-fobjc-runtime=gnustep-2.0", "-fobjc-arc"]
+# GNUstep 2 使 Linux 上的最小声明支持 ARC，但与 Apple 的 Mach-O 格式不兼容。
+# Mac 采用目标默认的 Apple 运行时。保留最后一项为 ARC 开关，便于用 ARGS[:-1] 复测 MRC。
+ARGS = ["-x", "objective-c"]
+if sys.platform != "darwin":
+    ARGS.append("-fobjc-runtime=gnustep-2.0")
+ARGS.append("-fobjc-arc")
 
 @unittest.skipIf(cindex is None, "optional libclang bindings not installed")
 class CreationTests(unittest.TestCase):

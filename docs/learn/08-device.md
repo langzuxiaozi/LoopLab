@@ -121,7 +121,7 @@ position.anchorY = Int((first.top - top).rounded())
 
 1. [assess](../../Overlay/Capture.swift#L485-L521) 先核对页面与屏幕尺寸、选区、业务地址或视口。有目标标识时还要在[原选区内重新命中](../../Overlay/Capture.swift#L413-L431)。停在孤山详情，即便布局一样，只要业务地址不同就会被拒绝。
 2. 普通自动复拍将两张图缩成 [48 × 80 灰度网格](../../Overlay/Capture.swift#L522-L589)，忽略向外扩展后的选区，因为这里恰好应该改变。比较点须超过 200，原图边缘点须超过 12，像素相似率至少 80%，边缘匹配率至少 65%。背景过于空白也可能需要人工核对。针对特定无锚点的顶部 `UILabel` 重排，Mac 还会[核验文字摘要、唯一性和高度变化](../../Tools/pages.py#L56-L95)。
-3. **Objective-C 和 Swift/UIKit 的无 ID 创建锚点要求本人确认复拍。** 同一声明可以生成多行，创建键只说明来源。手动确认一次只授权一条，只能放行 `manualOnly` 情况。页面不符、位置不符或创建标记丢失仍会被拦下。对照 [OC 测试](../../Tests/test_objc_creation.py#L165-L179)和 [Swift 测试](../../Tests/test_swift_creation.py#L112-L137)，重复实例也无法靠 `manual=true` 通过。
+3. **Objective-C 和 Swift/UIKit 的无 ID 创建锚点要求本人确认复拍。** 同一声明可以生成多行，创建键只说明来源。手动确认一次只授权一条，只能放行 `manualOnly` 情况。页面不符、位置不符或创建标记丢失仍会被拦下。对照 [OC 测试](../../Tests/test_objc_creation.py#L170-L184)和 [Swift 测试](../../Tests/test_swift_creation.py#L112-L137)，重复实例也无法靠 `manual=true` 通过。
 
 需要证明时先写 `match.json`，再提交 `after.png`。Mac 的 [Queue.sync](../../Tools/workflow.py#L418-L438) 有以下判断。
 

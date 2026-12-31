@@ -151,7 +151,7 @@ if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
 
 ### 选做实验　查看 Clang 将要展开的宏
 
-这一段需要 [libclang 和匹配的 Python 绑定](../objc-creation-experiment.md#本地验证)。先读[测试里的最小类型声明](../../Tests/test_objc_creation.py#L27-L57)，它只定义了足够让 Clang 理解继承和消息发送的接口。`ARGS` 使用测试专用的 Objective-C 运行时参数，实际 iOS 工程需要自己的编译参数。
+这一段需要 [libclang 和匹配的 Python 绑定](../objc-creation-experiment.md#本地验证)。先读[测试里的最小类型声明](../../Tests/test_objc_creation.py#L27-L62)，它只定义了足够让 Clang 理解继承和消息发送的接口。`ARGS` 使用测试专用的 Objective-C 运行时参数，实际 iOS 工程需要自己的编译参数。
 
 ```sh
 python3 -B - <<'PY'
@@ -183,7 +183,7 @@ PY
 - 虚拟文件的同一行只有 `LLC_` 开头的名字、补齐的空格和分号。把这一行改成 `print(mapped.splitlines()[row].count(b" "))`，可以数出所有空格，注意还要减去行首缩进。
 - 对应的 `#define` 把原声明放在最前面，接着声明 C 函数，最后用同一个 `title` 调用它。宏体里的 `[UILabel new]` 只出现一次。
 
-实验让 libclang 分析了原文，随后检查变换器的输出。要继续核对预处理后的结果，读[再次解析虚拟文件的测试](../../Tests/test_objc_creation.py#L222-L241)。它把头文件传给 `-imacros`，遍历新的 AST 统计真实的调用节点。
+实验让 libclang 分析了原文，随后检查变换器的输出。要继续核对预处理后的结果，读[再次解析虚拟文件的测试](../../Tests/test_objc_creation.py#L227-L246)。它把头文件传给 `-imacros`，遍历新的 AST 统计真实的调用节点。
 
 ## 4. 两条语言路径如何在同一个 UIView 上会合
 
@@ -236,7 +236,7 @@ python3 -m unittest discover -s Tests -p test_swift_creation.py -v
 python3 -m unittest discover -s Tests -p test_objc_creation.py -v
 ```
 
-看输出中的测试名和 `skipped` 数量。读 [Swift 样例的断言](../../Tests/test_swift_creation.py#L263-L297)，逐个解释为什么多次访问懒加载属性拿到同一对象、同名工厂不绑定、已有键不能被覆盖、设置业务 ID 后读不到创建标记。这里的运行断言在 Linux 上用 UIKit 替身执行。再看 [OC 正反例](../../Tests/test_objc_creation.py#L222-L253)，比较 ARC 与 MRC 下的绑定调用数。两者都不能代替真机验收。
+看输出中的测试名和 `skipped` 数量。读 [Swift 样例的断言](../../Tests/test_swift_creation.py#L263-L297)，逐个解释为什么多次访问懒加载属性拿到同一对象、同名工厂不绑定、已有键不能被覆盖、设置业务 ID 后读不到创建标记。这里的运行断言在 Linux 上用 UIKit 替身执行。再看 [OC 正反例](../../Tests/test_objc_creation.py#L227-L258)，比较 ARC 与 MRC 下的绑定调用数。两者都不能代替真机验收。
 
 **思考题**　构建报告说一个文件有四个静态插桩点，手机上能读到几个创建锚点？
 
