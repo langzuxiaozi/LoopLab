@@ -125,7 +125,7 @@ final class LoopInbox: UIView {
               let send = item.report?.currentSend else { return nil }
         // 只在同一批次切换，避免误跳到另一项旧任务。多条未验收时按当前列表顺序循环。
         let ready = records.filter {
-            $0.ticket.id != current && $0.report?.currentSend == send && ["review", "answered"].contains($0.state)
+            $0.ticket.id != current && $0.report?.currentSend == send && $0.canReview
         }
         return ready.first(where: { $0.ticket.created < item.ticket.created }) ?? ready.first
     }
@@ -194,8 +194,8 @@ final class LoopInbox: UIView {
             body.addArrangedSubview(LoopUI.label("暂无标注。请先轻点侧边的标注按钮，在应用中圈选问题并保存。", color: .secondaryLabel))
         }
         // 草稿与待本人确认项优先，保留相同区域内原来的时间顺序。
-        let groups = [("待发送", unsent), ("待你确认", records.filter { ["review", "answered"].contains($0.state) }),
-                      ("处理与历史", records.filter { !["draft", "review", "answered"].contains($0.state) })]
+        let groups = [("待发送", unsent), ("待你确认", records.filter { $0.canReview }),
+                      ("处理与历史", records.filter { $0.state != "draft" && !$0.canReview })]
         var index = 0
         for (title, items) in groups where !items.isEmpty {
             body.addArrangedSubview(LoopUI.label("\(title) · \(items.count)", size: 14, weight: .semibold, color: .secondaryLabel))
@@ -404,7 +404,7 @@ final class LoopInbox: UIView {
         if !awaiting, let reply = selected.round?.reply, !reply.isEmpty {
             body.addArrangedSubview(LoopUI.label(reply, size: 15, color: .secondaryLabel))
         }
-        if let number, ["review", "answered"].contains(selected.state) {
+        if let number, selected.canReview {
             let accept = LoopUI.button("accept", "接受并关闭", symbol: "checkmark", primary: true) { [weak self] in
                 let decision = LLDecision(id: ticket.id, number: number, action: "accept", comment: "")
                 self?.perform { try await LoopStore.shared.decide(decision) }

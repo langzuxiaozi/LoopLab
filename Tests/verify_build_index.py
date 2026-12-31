@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 from unittest.mock import patch
@@ -10,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
 import common
 import instrument
+import swift_command
 import source_locations
 import target_scope
 
@@ -26,17 +26,9 @@ def verify(root):
     parsed = []
 
     def command(args, **kwargs):
-        # Linux 可以直接运行工具链自带的 swiftc。只替代 xcrun 的定位功能，仍编译原解析器。
-        if sys.platform == "linux" and args[0] == "xcrun":
-            swiftc = shutil.which("swiftc")
-            if not swiftc:
-                raise RuntimeError("缺少 Swift 工具链")
-            if args[1] == "--find":
-                return swiftc
-            args = [swiftc, *args[2:]]
         if "--report" in args:
             parsed.extend(json.loads(kwargs["stdin"]))
-        return common.command(args, **kwargs)
+        return swift_command.run(args, **kwargs)
 
     def build():
         install = common.identifier()

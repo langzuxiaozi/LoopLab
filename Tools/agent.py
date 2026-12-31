@@ -1,5 +1,6 @@
 """Codex 只接触本批的材料和私有业务源码副本。CLI 返回后先验证再写回。"""
 import writeback
+from operation_log import measure
 import json
 import source_scope
 import observations
@@ -117,7 +118,8 @@ def resolve(target, batch, check_stop=None):
         answers = validate_answers(batch, {"answers": plan.get("answers")}, True)
         if check_stop:
             check_stop(final=True)
-        writeback.resume(project, project_sources(target.c), archive, plan)
+        with measure(target.root, "writeback"):
+            writeback.resume(project, project_sources(target.c), archive, plan)
         save(archive / "manifest.json", {"items": list(answers), "modified": list(plan["after"])})
         return answers
     inputs, images = [], []
@@ -162,6 +164,7 @@ def resolve(target, batch, check_stop=None):
         modified = [str(k) for k in before if k in after and before[k] != after[k]]
         if check_stop:
             check_stop(final=True)
-        apply_edits(project, before, after, archive, mixed, target.c, answers=list(answers.values()))
+        with measure(target.root, "writeback"):
+            apply_edits(project, before, after, archive, mixed, target.c, answers=list(answers.values()))
         save(archive / "manifest.json", {"items": list(answers), "modified": modified})
     return answers

@@ -9,6 +9,8 @@ import time
 import agent
 import pages
 from source_locations import locate
+from operation_log import measure
+from ticket_protocol import REVIEWABLE
 from target_scope import editor_root
 from common import edit_root, Problem, identifier, read, save, save_bytes, valid_id
 
@@ -106,7 +108,7 @@ def notify_bound(q):
         start = min(q.rows[uid]["returnedAt"] for uid in ids)
         if (0 <= time.time() - start < 35 and any(
                 not other.get("archived") and other.get("submission")==row["submission"]
-                and other["report"]["state"] in ("review","answered")
+                and other["report"]["state"] in REVIEWABLE
                 and len(other["report"]["rounds"])==len(row["report"]["rounds"])
                 for other in q.rows.values())):
             return
@@ -400,7 +402,9 @@ def deliver(q, batch):
     if not fixing:
         finish(q, batch, "notRequired")
         return
-    apply_workspace(q, batch)
+    if batch.get("isolated"):
+        with measure(q.target.root, "writeback", batch=batch["id"]):
+            apply_workspace(q, batch)
     batch.update(state="installing", step="本批已答复，正在编译和安装", install="installing")
     for row in fixing:
         row["report"].update(state="building", message=batch["step"])

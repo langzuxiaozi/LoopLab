@@ -153,7 +153,20 @@ class MarketTests(unittest.TestCase):
         project=TOOLS.parent/"Market"
         root=project/"Market"
         files=source_scope.Sources(root,mixed=True)
-        names=target_scope.membership(project/"Market.xcodeproj","Market",root,files,"Market/Bridge.h")
+        args = (project/"Market.xcodeproj", "Market", root, files, "Market/Bridge.h")
+        if sys.platform == "linux":
+            compiler = shutil.which("swift")
+            if not compiler:
+                self.skipTest("Linux 需安装 Swift Foundation 才能读取真实 PBX 工程")
+            def convert(command):
+                self.assertEqual(command, ["/usr/bin/plutil", "-convert", "json", "-o", "-",
+                                           args[0]/"project.pbxproj"])
+                return subprocess.check_output([compiler, Path(__file__).with_name("ReadPBX.swift"),
+                                                command[-1]], text=True, timeout=90)
+            with patch.object(common, "command", side_effect=convert):
+                names = target_scope.membership(*args)
+        else:
+            names = target_scope.membership(*args)
         self.assertEqual(set(names),{"Application.swift","Storefront.swift","MarketGridController.m",
                                      "ProductController.m","Bridge.h","ShopControllers.h"})
 

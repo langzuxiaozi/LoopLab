@@ -11,6 +11,7 @@ import observations
 import source_scope
 import ticket_protocol as protocol
 import install_recovery
+from operation_log import measure
 from common import HOME, Problem, exclusive, read, save, status, storage, valid_id
 
 
@@ -162,7 +163,7 @@ def decide(item, action, number, comment=""):
     """按轮次应用乐观并发检查，旧设备上残留的退回意见不得再开启新一轮。"""
     report = item["report"]
     if (type(number) is not int or number < 1
-            or report["state"] not in ("review", "answered") or not report["rounds"]
+            or report["state"] not in protocol.REVIEWABLE or not report["rounds"]
             or report["rounds"][-1]["number"] != number):
         raise Problem("当前条目或轮次已经变化，请刷新后再验收")
     # 退回只给这条标注追加待处理意见，保留首轮答复与代码。此时还没有下一轮结果，
@@ -241,7 +242,7 @@ def require_peer_idle(c, *, transfer_only=False):
         data = read(root / "queue.json", {})
         # 待验收、草稿、已发送但尚未分配的条目均不占有写入权。
         if data.get("mcp", {}).get("active") or any(
-                row["report"]["state"] in ("working", "stopping", "building", "waiting")
+                row["report"]["state"] in protocol.BUSY
                 for row in data.get("items", {}).values() if not row.get("archived")):
             raise PeerBusy("另一工作台正在处理同一应用或源码目录，请等待批次和复拍完成")
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError) as error:
@@ -322,7 +323,7 @@ class Queue:
                 continue
             if self.mcp.get("batches", {}).get(item.get("mcpSend"), {}).get("state") == "stopped":
                 continue
-            if r["state"] in ("working", "stopping", "building"):
+            if r["state"] in protocol.EXECUTING:
                 r.pop("operationID", None)
                 item["resume"] = "install" if r["state"] == "building" else "agent"
                 r.update(state="failed", message="此前操作中断，请检查差异后重试")
@@ -373,10 +374,12 @@ class Queue:
         t = self.target
         # 在读取手机、推进复拍或触发 notify_bound 之前拦截，避免副作用发生一半才被拒绝。
         require_peer_idle(t.c, transfer_only=not (self.mcp.get("bound") and self.mcp.get("autoWake")))
-        t.pull()
-        active = t.confirm_boot()
-        if not active:
-            raise Problem("当前设备运行的副本与项目不符，请从所选项目重新安装")
+        # 空闲轮询只记录失败，防止一次故障很快被成功的心跳挤出有限历史。
+        with measure(t.root, "transfer", batch=self.mcp.get("active"), failures_only=True):
+            t.pull()
+            active = t.confirm_boot()
+            if not active:
+                raise Problem("当前设备运行的副本与项目不符，请从所选项目重新安装")
         # 原始标注属于圈选时的安装，覆盖安装后仍可继续查看，所以下面按历史回执收件。
         # 要从 waiting 进入 review，则必须把本轮修复的安装号与当前启动回执 active 对上。
         install_recovery.reconcile(self, active)
@@ -418,7 +421,7 @@ class Queue:
             if (r["state"] == "waiting" and last["installID"] == active["id"]
                     and last["result"] == "fixed" and after.is_file() and confirm_frame(t, item, last)):
                 r.update(state="review", message="已采集本轮新版本，请对比后确认")
-            if r["state"] in ("review", "answered", "waiting"):
+            if r["state"] == "waiting" or r["state"] in protocol.REVIEWABLE:
                 d = read(t.local / f"{uid}.{number}.decision.json", {})
                 # 外部文件的单条错误不能影响其他标注。由 decide 统一处理过期轮次、
                 # 布尔值冒充数字、未知操作和无效理由，终端直接调用时仍显示错误。
@@ -488,6 +491,7 @@ class Queue:
         if self.data.pop("pendingInstall", None) is not None:
             save(self.file, self.data)
         if fixing:
+            options["batch"] = self.mcp.get("active")
             options["before_launch"] = lambda build, stamp: install_recovery.remember(self, build, stamp, fixing)
         build = self.target.install(provision, **options)
         install_recovery.attach(self, build, fixing)
@@ -584,7 +588,7 @@ class Queue:
         except BaseException as error:
             for item in batch:
                 r = item["report"]
-                if r["state"] in ("working", "stopping", "building"):
+                if r["state"] in protocol.EXECUTING:
                     item["resume"] = "install" if r["state"] == "building" else "agent"
                     r.update(state="failed", message="中断或失败，请在 Mac 检查后重试")
             # 原始错误仅给 Mac 用户，避免将编译日志、路径或其他私人信息发回手机。

@@ -3,6 +3,7 @@ import json
 import agent
 import common
 import writeback
+from operation_log import measure
 import ticket_protocol as protocol
 
 
@@ -91,11 +92,12 @@ def reconcile(queue, active):
     # 迟到时用户可能早已自行操作设备，不重放原先的自动换页。只恢复等待和本批回执。
     # MCP 补登记时由 finish 一次保存轮次和批次。若分两次落盘，中途退出会留下
     # waiting 的条目和 buildFailed 的批次，重启后甚至可能再次触发构建。
-    attach(queue, uid, rows, persist=not batch_id)
-    if batch_id:
-        from sends import finish
-        batch.update(installID=uid, recovered=True)
-        finish(queue, batch, "installed")
+    with measure(target.root, "recover", build=uid, batch=batch_id):
+        attach(queue, uid, rows, persist=not batch_id)
+        if batch_id:
+            from sends import finish
+            batch.update(installID=uid, recovered=True)
+            finish(queue, batch, "installed")
     return True
 
 

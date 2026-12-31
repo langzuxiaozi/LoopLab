@@ -3,7 +3,11 @@ from common import Problem, valid_id
 
 # 终态可保留在历史里。未复拍的修改永远不计为 accepted。
 TERMINAL = frozenset(("accepted", "withdrawn", "stopped", "unverified"))
-BUSY = frozenset(("working", "stopping", "building", "waiting"))
+# 进程退出时只处理仍依赖该进程的任务。waiting 跨进程等待设备证据，不能按中断处理。
+EXECUTING = frozenset(("working", "stopping", "building"))
+BUSY = EXECUTING | {"waiting"}
+REVIEWABLE = frozenset(("review", "answered"))
+STATES = TERMINAL | BUSY | REVIEWABLE | {"draft", "sent", "failed"}
 IDENTITY_FIELDS = {"framework", "identityKind", "ambiguous"}
 ELEMENT_FIELDS = {"identifier", "label", "role", "rect", "site"} | IDENTITY_FIELDS
 _LEGACY_REPEATED = ("UIKit · 重复实例", "UIKit · 重复业务标识", "SwiftUI · 重复实例")

@@ -1,5 +1,16 @@
 import Foundation
 
+/// 这里列举跨进程传输的持久状态。手机上的 accepting、abandoning 等只是本地等待提示。
+/// 保持报告的原始字符串，旧工作台看到未来版本的状态仍能打开其余条目。
+enum LLTicketStage: String, CaseIterable {
+    case draft, sent, working, stopping, stopped, withdrawn, building, waiting
+    case review, answered, accepted, unverified, failed, unknown
+
+    var inProgress: Bool { [.working, .stopping, .building, .waiting].contains(self) }
+    var terminal: Bool { [.accepted, .unverified, .stopped, .withdrawn].contains(self) }
+    var canReview: Bool { self == .review || self == .answered }
+}
+
 /// 仅保存已脱敏、与最终选区相交的语义元素。site 是不含路径的构建内索引键，
 /// 具体文件和行列由 Mac 对照该安装的索引与本轮源码摘要自行确定。
 struct LLElement: Codable {
@@ -260,13 +271,11 @@ struct LLBatchProgress {
             pages.insert(ticket.page)
             total += 1
             if !active { moved += 1; continue }
-            switch report.state {
-            case "accepted": accepted += 1
-            case "review", "answered": ready += 1
-            case "waiting": waiting += 1
-            case "unverified": unverified += 1
-            default: break
-            }
+            let stage = LLTicketStage(rawValue: report.state) ?? .unknown
+            if stage.canReview { ready += 1 }
+            else if stage == .accepted { accepted += 1 }
+            else if stage == .waiting { waiting += 1 }
+            else if stage == .unverified { unverified += 1 }
         }
     }
 

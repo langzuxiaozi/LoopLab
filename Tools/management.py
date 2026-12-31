@@ -13,6 +13,7 @@ import unicodedata
 import common
 import target
 from common import Problem
+from ticket_protocol import BUSY
 from sends import Refused, require_command
 
 # 只允许工具写自己的配置文件。Codex 客户端、系统后台项、更新器和遥测都不由此处控制。
@@ -213,7 +214,7 @@ def in_flight(data, *, leaving=False):
     # 任何工程有执行者时都不允许切换。未领取或未同步的条目只阻止离开它的来源，
     # 否则旧版遗留的离线工程将无法重新选中，也无法补传。
     m = data.get("mcp", {})
-    stages = ("working", "stopping", "building", "waiting") + (("sent",) if leaving else ())
+    stages = BUSY | {"sent"} if leaving else BUSY
     return bool(m.get("active") or (leaving and m.get("syncError")) or any(
         row["report"]["state"] in stages for row in data.get("items", {}).values() if not row.get("archived")))
 

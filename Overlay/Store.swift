@@ -24,11 +24,14 @@ struct LoopRecord {
         if let note = report?.pending, !note.isEmpty { return note }
         return decision?.action == "return" ? decision?.comment : nil
     }
+    // 本地的 accepting、abandoning 等过渡状态不接受下一次确认。这里必须读取显示状态，
+    // 下方 state 计算中则只看原报告，否则会递归读取自身。
+    var canReview: Bool { LLTicketStage(rawValue: state)?.canReview == true }
     var state: String {
         if trashPending { return "recycling" }
         if deleted { return "deleted" }
         if decision?.action == "abandon", report?.state == "waiting" { return "abandoning" }
-        if let decision, ["review", "answered"].contains(report?.state ?? "") {
+        if let decision, let report, LLTicketStage(rawValue: report.state)?.canReview == true {
             return decision.action == "accept" ? "accepting" : "returning"
         }
         guard let report, report.state != "draft" else { return ticket.sent ? "sent" : "draft" }
@@ -358,7 +361,7 @@ actor LoopStore {
                   decision.installID == LoopBuild.id, latest.round?.installID == LoopBuild.id,
                   decision.comment.isEmpty else { throw Failure.changed }
         } else {
-            guard ["review", "answered"].contains(latest.state),
+            guard LLTicketStage(rawValue: latest.state)?.canReview == true,
                   ["accept", "return"].contains(decision.action) else { throw Failure.changed }
         }
         let file = dir.appendingPathComponent("out/\(decision.id).\(decision.number).decision.json")

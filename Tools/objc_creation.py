@@ -36,12 +36,25 @@ def configured():
     return data
 
 
+def _kind(cursor):
+    """兼容已知的 Clang 属性枚举缺口，任何未知的语法节点仍须中止本次映射。"""
+    try:
+        return cursor.kind
+    except ValueError as error:
+        # libclang 18 能产生 CXCursor_ObjCRootClass (Index.h 中的 431)，其 Python
+        # 绑定却可能没有这个枚举。它只标记根类，不会声明局部变量或描述父类引用。
+        # 仅在解码失败时读取原始编号，不能跳过未知声明，否则可能漏计同名变量。
+        if getattr(cursor, "_kind_id", None) == 431:
+            return None
+        raise Problem("OC AST 存在无法识别的节点，请核对 libclang 与 Python 绑定版本") from error
+
+
 def _is_view(cursor, c):
     # 沿变量所指向的类查父类定义。只看到 @class 前向声明时可能拿不到父类，
     # 这时即使类名以 View 结尾也不能断言它能作为 UIView 绑定。
     declaration = cursor.type.get_pointee().get_declaration()
     seen = set()
-    while declaration and declaration.kind == c.CursorKind.OBJC_INTERFACE_DECL:
+    while declaration and _kind(declaration) == c.CursorKind.OBJC_INTERFACE_DECL:
         name = declaration.spelling
         if name == "UIView":
             return True
@@ -50,7 +63,7 @@ def _is_view(cursor, c):
         seen.add(name)
         definition = declaration.get_definition() or declaration
         parents = [x.referenced for x in definition.get_children()
-                   if x.kind == c.CursorKind.OBJC_SUPER_CLASS_REF]
+                   if _kind(x) == c.CursorKind.OBJC_SUPER_CLASS_REF]
         if len(parents) != 1:
             return False
         declaration = parents[0]
@@ -103,7 +116,7 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
         raise Problem("OC AST 缺少正确的编译上下文，拒绝注入")
     # 原始文本看似直接调用时，选择子、类型或变量也可能是宏。
     macros = sorted(node.location.offset for node in tu.cursor.get_children()
-                    if node.kind == c.CursorKind.MACRO_INSTANTIATION and node.location.file
+                    if _kind(node) == c.CursorKind.MACRO_INSTANTIATION and node.location.file
                     and node.location.file.name == filename)
     macros.append(len(raw))
     locals_seen = Counter()
@@ -116,27 +129,27 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
 
     def inspect(cursor, owner):
         # ARC 会在赋值表达式外加一层临时清理节点。只从复合语句的直接子项进入。
-        local = cursor.kind == c.CursorKind.DECL_STMT
+        local = _kind(cursor) == c.CursorKind.DECL_STMT
         if local:
             children = list(cursor.get_children())
-            if len(children) != 1 or children[0].kind != c.CursorKind.VAR_DECL:
+            if len(children) != 1 or _kind(children[0]) != c.CursorKind.VAR_DECL:
                 return
             var = children[0]
         else:
-            while cursor.kind == c.CursorKind.UNEXPOSED_EXPR:
+            while _kind(cursor) == c.CursorKind.UNEXPOSED_EXPR:
                 children = list(cursor.get_children())
                 if len(children) != 1:
                     return
                 cursor = children[0]
-            if cursor.kind != c.CursorKind.BINARY_OPERATOR:
+            if _kind(cursor) != c.CursorKind.BINARY_OPERATOR:
                 return
             children = list(cursor.get_children())
-            if len(children) != 2 or children[0].kind != c.CursorKind.MEMBER_REF_EXPR:
+            if len(children) != 2 or _kind(children[0]) != c.CursorKind.MEMBER_REF_EXPR:
                 return
             var = children[0]
             # _priceLabel 也可能是遮住同名实例变量的局部变量。沿引用找到声明，
             # 再用下方的整句匹配排除属性写入等可能触发自定义 setter 的形式。
-            if not var.referenced or var.referenced.kind != c.CursorKind.OBJC_IVAR_DECL:
+            if not var.referenced or _kind(var.referenced) != c.CursorKind.OBJC_IVAR_DECL:
                 return
 
         extent = cursor.extent
@@ -191,7 +204,7 @@ def declarations(path, raw, filename, arguments, *, skipped=None):
         proposed.append((owner, (begin, end, site, entry, statement, name, macro)))
 
     def visit(cursor, parent=None, owner=None):
-        kind = cursor.kind
+        kind = _kind(cursor)
         if kind in (c.CursorKind.OBJC_INSTANCE_METHOD_DECL, c.CursorKind.OBJC_CLASS_METHOD_DECL):
             owner = cursor.get_usr()
         if owner and kind == c.CursorKind.VAR_DECL:

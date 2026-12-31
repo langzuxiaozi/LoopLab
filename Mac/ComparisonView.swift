@@ -17,7 +17,7 @@ struct ComparisonView: View {
     private var left: Version? { versions.first { $0.number == leftNumber } }
     private var right: Version? { versions.first { $0.number == rightNumber && $0.number != leftNumber } }
     private var waiting: Bool {
-        !item.isAsk && [.working, .stopping, .building, .waiting, .sent].contains(item.stage)
+        !item.isAsk && (item.stage.inProgress || item.stage == .sent)
     }
 
     private var comparable: Bool {

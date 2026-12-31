@@ -18,6 +18,7 @@ def options():
     sub = parser.add_subparsers(dest="op", required=True)
     for name in ("devices", "snapshot", "projects", "sync", "run", "retry", "release-session"):
         sub.add_parser(name)
+    sub.add_parser("diagnostics", help="只读查看当前工作台最近的构建和同步摘要")
     p = sub.add_parser("inspect")
     p.add_argument("--project",required=True)
     p = sub.add_parser("discover", help="只读识别设备对应的 App、源码范围和签名团队")
@@ -106,6 +107,11 @@ def main(args):
             if args.op in projects.WRITES:
                 raise Problem("操作已提交，但目录刷新失败。请先刷新确认，避免重复操作。") from error
             raise
+        return
+    if args.op == "diagnostics":
+        from operation_log import recent
+        # 只读摘要无需实例化 Queue，不能因排障触发中断恢复、设备通信或外部命令。
+        print(json.dumps(dict(version=1, events=recent(storage(selection())))))
         return
     if args.op == "inspect":
         print(json.dumps(inspect(args.project),ensure_ascii=False))

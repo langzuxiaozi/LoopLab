@@ -197,7 +197,7 @@ private final class LoopHost: UIViewController {
             records = try await LoopStore.shared.all()
             refreshFailed = false
             inbox?.update(records)
-            let count = records.filter { ["review", "answered", "draft", "failed"].contains($0.state) }.count
+            let count = records.filter { $0.canReview || $0.state == "draft" || $0.state == "failed" }.count
             badge?.isHidden = count == 0
             badge?.text = count > 9 ? "9+" : "\(count)"
             // 绝大多数轮询只有小型 JSON 读取。仅有本次安装已回执的待验收请求才尝试复拍。

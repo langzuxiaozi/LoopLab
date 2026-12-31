@@ -70,6 +70,18 @@ class CreationTests(unittest.TestCase):
     def make(self, raw=STUB):
         return objc_creation.transform(self.path, raw, self.file, ARGS)
 
+    def test_only_known_root_class_attribute_can_be_ignored(self):
+        class MissingKind:
+            @property
+            def kind(self):
+                raise ValueError("unrecognized cursor")
+        cursor = MissingKind()
+        cursor._kind_id = 431
+        self.assertIsNone(objc_creation._kind(cursor))
+        cursor._kind_id = 9999
+        with self.assertRaises(common.Problem):
+            objc_creation._kind(cursor)
+
     def test_ast_real_parse_and_scope(self):
         mapped, index, definitions = self.make()
         self.assertEqual(len(index), 2)
@@ -144,7 +156,7 @@ class CreationTests(unittest.TestCase):
             tu = cindex.Index.create().parse(str(self.file), args=ARGS+shlex.split(compiler))
             self.assertEqual([str(d) for d in tu.diagnostics if d.severity >= cindex.Diagnostic.Error], [])
             calls = [node for node in tu.cursor.walk_preorder()
-                     if node.kind == cindex.CursorKind.CALL_EXPR and node.spelling == "LoopLabBindCreation"]
+                     if node.spelling == "LoopLabBindCreation" and node.kind == cindex.CursorKind.CALL_EXPR]
             self.assertEqual(len(calls), 2)
             first = flags
             flags = instrument.swift_flags(config, settings, cache, common.identifier())
@@ -225,7 +237,7 @@ class CreationTests(unittest.TestCase):
             tu = cindex.Index.create().parse(str(self.file), args=flags+["-imacros",str(header)],
                                              unsaved_files=[(str(self.file),mapped)])
             self.assertEqual([str(d) for d in tu.diagnostics if d.severity >= cindex.Diagnostic.Error], [])
-            self.assertEqual(sum(n.kind == cindex.CursorKind.CALL_EXPR and n.spelling == "LoopLabBindCreation"
+            self.assertEqual(sum(n.spelling == "LoopLabBindCreation" and n.kind == cindex.CursorKind.CALL_EXPR
                                  for n in tu.cursor.walk_preorder()), 4)
 
     def test_ivar_excludes_shadowed_assignment_macros_and_duplicates(self):

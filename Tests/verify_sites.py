@@ -2,11 +2,13 @@
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 import common
 import instrument
+import swift_command
 from source_locations import locate
 
 
@@ -185,4 +187,5 @@ struct Example: View {
 
 
 if __name__ == "__main__":
-    verify()
+    with patch.object(instrument, "command", side_effect=swift_command.run):
+        verify()

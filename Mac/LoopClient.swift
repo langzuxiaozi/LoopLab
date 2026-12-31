@@ -385,7 +385,7 @@ struct Annotation: Decodable, Identifiable {
     var current: LLRound? { report.rounds.last }
     var stage: TicketStage { TicketStage(rawValue: report.state) ?? .unknown }
     var group: TicketGroup { stage.group }
-    var canReview: Bool { (stage == .review || stage == .answered) && current != nil }
+    var canReview: Bool { stage.canReview && current != nil }
     var key: String { "\(id):\(current?.number ?? 0)" }
 
     /// 只查找已经随快照到达的字段，输入搜索词不会触发文件访问或重新建立源码索引。
@@ -428,12 +428,9 @@ enum TicketGroup: String, CaseIterable {
     case inactive = "已撤销、停止或未验证"
 }
 
-enum TicketStage: String {
-    case draft, sent, working, stopping, stopped, withdrawn, building, waiting, review, answered, accepted, unverified, failed, unknown
+typealias TicketStage = LLTicketStage
 
-    /// 已发出的任务可能尚未领取。此时可以启动监听，但实际处理、构建和复拍期间禁止切换。
-    var inProgress: Bool { self == .working || self == .stopping || self == .building || self == .waiting }
-
+extension LLTicketStage {
     var group: TicketGroup {
         switch self {
         case .draft: return .draft

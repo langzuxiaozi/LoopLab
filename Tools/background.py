@@ -10,6 +10,7 @@ import time
 
 import common
 from common import Problem
+from ticket_protocol import BUSY
 import workflow
 
 
@@ -96,7 +97,7 @@ def change(c, action, expected):
     m = data.get("mcp", {})
     # 手动同步冻结的未投递批次需要原监听器才能继续。不能为已开始的回合切换进程。
     blocked = m.get("active") and not (action == "start" and workflow.native_waiting(data))
-    if blocked or any(row["report"]["state"] in ("working", "stopping", "building", "waiting")
+    if blocked or any(row["report"]["state"] in BUSY
                               for row in data.get("items", {}).values()):
         raise Problem("请等待当前批次完成构建和复拍后再切换监听方式")
     info = state(c)

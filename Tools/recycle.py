@@ -3,9 +3,10 @@ import time
 import shutil
 import re
 from common import Problem, valid_id, read
+import ticket_protocol as protocol
 
 RETENTION = 30 * 86400
-IDLE = {"draft", "accepted", "answered", "review", "failed", "withdrawn", "stopped", "unverified"}
+IDLE = protocol.TERMINAL | protocol.REVIEWABLE | {"draft", "failed"}
 ALLOWED = {"delete": IDLE | {"sent"}, "restore": IDLE, "withdraw": {"sent"},
            "resend": {"withdrawn", "stopped"}}
 
@@ -33,7 +34,7 @@ def finish_stop(q, batch):
         row = q.rows[uid]
         row.pop("mcpSend", None)
         r = row["report"]
-        if r["state"] in ("working", "stopping", "building"):
+        if r["state"] in protocol.EXECUTING:
             advance(r)
             r.update(state="stopped", message="本批处理已停止，未回滚已有源码修改")
     batch.update(state="stopped", owner="", cancelled=True, step="本人已停止本批处理")

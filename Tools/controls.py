@@ -8,6 +8,7 @@ from common import Problem, command, valid_id
 from inbox import bind, describe, illustrate, pick, release, send_data
 import management
 import install_recovery
+from ticket_protocol import REVIEWABLE
 from sends import (Refused, active, allocate, changes, commit, deliver, finish, notify_bound,
                    pending, require_command, result, verify_final)
 from workflow import decide
@@ -41,7 +42,7 @@ def review(q, op, a, session):
     ids = a.get("ids") or ([a["id"]] if a.get("id") else [])
     if not ids:
         ids = ([r["report"]["id"] for r in q.rows.values() if not r.get("archived")
-                and r["report"]["state"] in ("review", "answered")] if preview else
+                and r["report"]["state"] in REVIEWABLE] if preview else
                [i["id"] for i in expected["items"]])
     rows = pick(q, {"ids": ids})
     action = a.get("action", expected.get("action", "accept"))
@@ -52,7 +53,7 @@ def review(q, op, a, session):
         raise Refused("invalidArguments", "请写明本轮的补充要求", True)
     current = expected_for(q, rows, action, comment, session)
     for part in current["items"]:
-        allowed = ("accepted",) if action == "reopen" else ("review", "answered")
+        allowed = ("accepted",) if action == "reopen" else REVIEWABLE
         if part["state"] not in allowed or a.get("number", part["number"]) != part["number"]:
             raise Refused("revisionChanged", "当前状态或轮次已变化，请刷新")
     if preview:

@@ -7,6 +7,7 @@ else:
 
 import agent
 import common
+import operation_log
 import inbox
 import target
 import workflow
@@ -139,6 +140,9 @@ class RecoveryTests(Sandbox):
         workflow.Queue(self.device).sync()
         self.assertEqual(self.report(uid)["state"], "waiting")
         self.assertEqual(self.report(uid)["rounds"][0]["installID"], self.build)
+        events = operation_log.recent(self.device.root)
+        self.assertEqual([(e["phase"], e["result"]) for e in events if e["build"] == self.build],
+                         [("build", "ok"), ("launch", "ok"), ("receipt", "failed"), ("recover", "ok")])
         self.compiler.assert_called_once()
         self.launch.assert_called_once()
         self.model.assert_called_once()
@@ -184,6 +188,11 @@ class RecoveryTests(Sandbox):
         self.assertEqual(self.report(uid)["state"],"waiting")
         self.assertTrue(request("resolve", **args)["replay"])
         self.assertEqual(self.report(uid)["rounds"][0]["installID"], self.build)
+        events = operation_log.recent(self.device.root)
+        self.assertEqual([(e["phase"], e["result"]) for e in events if e["build"] == self.build],
+                         [("build", "ok"), ("launch", "ok"), ("receipt", "failed"),
+                          ("recover", "interrupted"), ("recover", "ok")])
+        self.assertTrue(all(e["batch"] == sid for e in events if e["build"] == self.build))
         self.compiler.assert_called_once()
         self.launch.assert_called_once()
 

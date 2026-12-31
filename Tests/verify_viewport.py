@@ -63,8 +63,8 @@ def run(sim, identifier, app):
         evidence = json.loads(result.read_bytes())
         for check in evidence["passed"]:
             print("通过", check)
-        # 原有 34 项位置与身份验证，8 项重排、5 项收件箱复拍和 11 项导航验证。
-        if evidence["failure"] or len(evidence["passed"]) != 58:
+        # 原有 34 项位置与身份验证，8 项重复实例、8 项重排、5 项收件箱复拍和 11 项导航验证。
+        if evidence["failure"] or len(evidence["passed"]) != 66:
             raise RuntimeError(evidence["failure"] or "验证项目数不符")
     finally:
         command("xcrun", "simctl", "uninstall", sim, identifier)

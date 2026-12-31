@@ -9,6 +9,7 @@ import stat
 import tempfile
 import time
 import instrument
+from operation_log import measure
 from xml.parsers.expat import ExpatError
 
 from common import ROOT, HOME, Problem, command, identifier, read, save, save_bytes, status, storage, valid_id
@@ -274,7 +275,7 @@ class Target:
             raise Problem("浏览地址或当前安装不一致，请手动回到标注页")
         self._open(route)
 
-    def install(self, allow_provisioning=False, browse=None, viewport_id=None, *, before_launch=None):
+    def install(self, allow_provisioning=False, browse=None, viewport_id=None, *, before_launch=None, batch=None):
         """一次安装只绑定一个构建 ID。仅当新进程回传相同 ID 后发放该版本的复拍资格。"""
         self.root.mkdir(mode=0o700, exist_ok=True, parents=True)
         b = settings(self.c)
@@ -285,7 +286,8 @@ class Target:
             from install_recovery import source_stamp
             stamp = source_stamp(self.c)
         status("编译标注组件与 Debug 应用…")
-        app = compile_overlay(self.c, self.root, build, b["FULL_PRODUCT_NAME"], allow_provisioning)
+        with measure(self.root, "build", build=build, batch=batch):
+            app = compile_overlay(self.c, self.root, build, b["FULL_PRODUCT_NAME"], allow_provisioning)
         # 构建会耗时，Xcode 并不持有工作台的锁。若期间开发者已撤销修改，
         # 既不能继续覆盖设备，也不能让迟到回执替变更后的源码背书。
         if before_launch is not None and source_stamp(self.c) != stamp:
@@ -308,10 +310,15 @@ class Target:
         # 只有设备真的启动了这个 build 才是回执。先让队列落盘关联，再执行可能超时的安装。
         if before_launch is not None:
             before_launch(build, stamp)
-        if route:
-            self.launch(app,route)
-        else:
-            self.launch(app)
+        with measure(self.root, "launch", build=build, batch=batch):
+            if route:
+                self.launch(app,route)
+            else:
+                self.launch(app)
+        with measure(self.root, "receipt", build=build, batch=batch):
+            return self._wait_for_boot(build)
+
+    def _wait_for_boot(self, build):
         deadline = time.monotonic() + (25 if self.sim else 45)
         reason = "尚未检测到标注组件"
         while time.monotonic() < deadline:
@@ -500,14 +507,16 @@ def compile_overlay(c, root, build, product, provisioning=False, unsigned=False)
     # 源码映射让编译器在业务控件处生成定位标记。没有可标记的声明时仍要链接窗口。
     args = build_args(c,derived,unsigned)
     args += scoped_overrides(c,b,module,obj,unsigned)
-    args += instrument.swift_flags(c,b,root,build)
+    with measure(root, "mapping", build=build):
+        args += instrument.swift_flags(c,b,root,build)
     if automatic:
         args.append("-allowProvisioningUpdates")
     args.append("build")
     log = root / "build.log"
     # 与 Xcode 一致，由各目标自己的设置决定什么属于编译失败。command 会传播
     # 非零退出码。成功日志里的普通警告只用于展示，不跳过后续产物、链接与签名检查。
-    command(args, log=log, timeout=360)
+    with measure(root, "xcodebuild", build=build):
+        command(args, log=log, timeout=360)
     app = Path(b["TARGET_BUILD_DIR"]) / product
     if not app.resolve().is_relative_to(derived.resolve()):
         raise Problem("目标产物不在独立构建缓存内，请核对自定义输出路径")
