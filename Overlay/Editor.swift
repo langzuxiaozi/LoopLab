@@ -409,6 +409,8 @@ final class LoopEditor: UIView {
                     self.reset()
                     self.number += 1
                     if action != .another { self.saved?(result) }
+                } catch let error as LoopStore.Failure {
+                    self.failure?(error.localizedDescription)
                 } catch { self.failure?("保存失败，请检查存储空间后重试。") }
             }
         }
@@ -490,7 +492,11 @@ private final class LoopNote: UIView {
             return
         }
         // 结构键是开发包的内部校验依据，手机只需展示构造词、歧义提示和原始文件行号。
-        let name = element.inferred ? "" : (element.identifier.isEmpty ? element.label : element.identifier)
+        if element.ambiguous {
+            match.text = LLElement.ambiguousHint
+            return
+        }
+        let name = element.inferred || element.creationAnchor ? "" : (element.identifier.isEmpty ? element.label : element.identifier)
         let identifier = (name as NSString).lastPathComponent
         let source = element.location.map { ($0 as NSString).lastPathComponent } ?? ""
         let detail = [element.role, identifier].filter { !$0.isEmpty }.joined(separator: " · ")

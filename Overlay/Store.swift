@@ -16,7 +16,7 @@ struct LoopRecord {
     /// 处理中收到的是步骤消息。上一轮的答复只在历史里展示，避免把它当成本轮结论。
     var progress: String? {
         if state == "waiting", let captureProblem { return captureProblem }
-        guard ["sent", "working", "stopping", "stopped", "withdrawn", "building", "waiting", "failed"].contains(state),
+        guard ["sent", "working", "stopping", "stopped", "withdrawn", "building", "waiting", "unverified", "failed"].contains(state),
               let report, report.state != "draft", !report.message.isEmpty else { return nil }
         return report.message
     }
@@ -27,6 +27,7 @@ struct LoopRecord {
     var state: String {
         if trashPending { return "recycling" }
         if deleted { return "deleted" }
+        if decision?.action == "abandon", report?.state == "waiting" { return "abandoning" }
         if let decision, ["review", "answered"].contains(report?.state ?? "") {
             return decision.action == "accept" ? "accepting" : "returning"
         }
@@ -45,6 +46,8 @@ struct LoopRecord {
         case "stopped": return "已停止"
         case "building": return "正在构建和安装"
         case "waiting": return "等待匹配页面"
+        case "abandoning": return "已请求结束复拍 · 等待同步"
+        case "unverified": return "已结束 · 未验证"
         case "review": return "等待验收"
         case "answered": return "已回复"
         case "accepted": return "已接受"
@@ -145,8 +148,13 @@ actor LoopStore {
         let report = incoming?.id == id ? incoming : nil
         let decision = report?.rounds.last.flatMap { round -> LLDecision? in
             guard let d = read(LLDecision.self, dir.appendingPathComponent("out/\(id).\(round.number).decision.json")),
-                  d.id == id, d.number == round.number, ["return", "accept"].contains(d.action) else { return nil }
-            return d
+                  d.id == id, d.number == round.number else { return nil }
+            // Mac 可能已经收到复拍图并进入 review。忽略迟到的放弃意图，
+            // 以免误显示成“退回”，还要允许用户对真正的新图作出决定。
+            if d.action == "abandon" {
+                return report?.state == "waiting" && d.installID == round.installID ? d : nil
+            }
+            return ["return", "accept"].contains(d.action) ? d : nil
         }
         var item = LoopRecord(ticket: ticket, report: report, decision: decision)
         if let issue = captureIssues[id] {
@@ -242,14 +250,21 @@ actor LoopStore {
         let dir = try prepare().appendingPathComponent("out")
         let size = capture.image.size
         let rect = mark.bounds.intersection(CGRect(origin: .zero, size: size))
-        guard !rect.isEmpty, let png = capture.attachments(for: mark) else { throw Failure.crop }
+        guard !rect.isEmpty else { throw Failure.crop }
+        let elements = capture.targets(around: rect)
+        // 重复实例仍然能提供源码和画面供问答。修复必须能够重新确认目标，
+        // 因此在写出任何附件前拒绝有歧义的主元素，保留输入让用户调整选框。
+        if kind == "fix", elements?.first?.isAmbiguous == true {
+            throw Failure.mismatch(LLElement.ambiguousHint)
+        }
+        guard let png = capture.attachments(for: mark) else { throw Failure.crop }
         let id = UUID().uuidString
         let original = LLTicket(id: id, note: note, kind: kind, created: Date().timeIntervalSince1970,
                               sent: false, installID: LoopBuild.id, screen: capture.screen,
                               context: capture.context(around: rect),
                               rect: [rect.minX / size.width, rect.minY / size.height,
                                      rect.width / size.width, rect.height / size.height],
-                              elements: capture.targets(around: rect), browse: capture.browse, viewport: capture.viewport)
+                              elements: elements, browse: capture.browse, viewport: capture.viewport)
         #if LOOPLAB_OBSERVATIONS
         // 在存储 actor 上查询冻结时刻之前的事件。日志不可用时继续保存截图和其他证据。
         var ticket = original
@@ -311,7 +326,11 @@ actor LoopStore {
     }
 
     func send(ids: [String]) throws {
-        let available = Set(try all().filter { $0.state == "draft" }.map(\.ticket.id))
+        let drafts = try all().filter { $0.state == "draft" }
+        if drafts.contains(where: {
+            ids.contains($0.ticket.id) && $0.ticket.kind == "fix" && $0.ticket.elements?.first?.isAmbiguous == true
+        }) { throw Failure.mismatch(LLElement.ambiguousHint) }
+        let available = Set(drafts.map(\.ticket.id))
         guard available.isSuperset(of: ids) else { throw Failure.changed }
         let dir = try prepare()
         let submitted = try submissions(dir)
@@ -330,8 +349,18 @@ actor LoopStore {
         let dir = try prepare()
         // actor 能串行处理手机上的点击，Mac 仍可能在用户阅读时更新报告。
         // 按轮号核对刚才看到的版本，避免把上一轮的「接受」提交给下一轮。
-        guard let latest = record(decision.id, dir: dir), ["review", "answered"].contains(latest.state),
+        guard let latest = record(decision.id, dir: dir),
               latest.round?.number == decision.number, latest.decision == nil else { throw Failure.changed }
+        if decision.action == "abandon" {
+            // 用户只授权结束这一轮。abandoning 在本机立即阻止下一次轮询复拍，
+            // 最终状态仍由 Mac 比对轮号、安装号后写回，不能伪造验收成功。
+            guard latest.state == "waiting", latest.round?.result == "fixed",
+                  decision.installID == LoopBuild.id, latest.round?.installID == LoopBuild.id,
+                  decision.comment.isEmpty else { throw Failure.changed }
+        } else {
+            guard ["review", "answered"].contains(latest.state),
+                  ["accept", "return"].contains(decision.action) else { throw Failure.changed }
+        }
         let file = dir.appendingPathComponent("out/\(decision.id).\(decision.number).decision.json")
         try JSONEncoder().encode(decision).write(to: file, options: .atomic)
         #if LOOPLAB_TARGET_SCOPE

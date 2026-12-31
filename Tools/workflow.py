@@ -9,6 +9,7 @@ import common
 import pages
 import observations
 import source_scope
+import ticket_protocol as protocol
 from common import HOME, Problem, exclusive, read, save, status, storage, valid_id
 
 
@@ -18,22 +19,17 @@ def valid_text(value, limit):
             and all(not 0xD800 <= ord(c) <= 0xDFFF for c in value))
 
 
-def _creation_role(role):
-    return role == "UIKit · 重复实例" or role.startswith("UIKit · 创建 · ")
-
-
 def confirm_frame(target, item, last):
     """手机用当前页面和命中元素写入证明，Mac 对比原始标注、轮次、安装与本机索引。
     PNG 和证明可能分两次到达。信息不完整时继续等待，不把不匹配的数据作为本人可接受的版本。
     """
     ticket = item["ticket"]
     primary = (ticket.get("elements") or [{}])[0]
-    role = primary.get("role", "")
     # 列表中的几个价格标签可以来自同一条创建语句。即使人工拍下了新图，
     # 声明仍无法区分商品。先拒绝这种歧义和缺少 site 的创建标注，再处理旧版兼容。
-    if role == "UIKit · 重复实例":
+    if protocol.ambiguous(primary):
         return False
-    if _creation_role(role) and not primary.get("site"):
+    if protocol.creation(primary) and not primary.get("site"):
         return False
     uid, number, build = ticket["id"], last["number"], last["installID"]
     path = target.local / f"{uid}.{number}.match.json"
@@ -86,7 +82,7 @@ def confirm_frame(target, item, last):
         creation = is_creation(entry)
         if creation and not proof.get("manual"):
             return False
-        if _creation_role(role):
+        if protocol.creation(primary):
             if not creation:
                 return False
             original = verified_site(installation_index(target.root, ticket.get("installID")),
@@ -123,14 +119,16 @@ def valid_ticket(ticket, uid):
         if not isinstance(elements, list) or not 1 <= len(elements) <= 6:
             return False
         for item in elements:
-            if (not isinstance(item, dict) or item.keys() - {"identifier", "label", "role", "rect", "site"}
+            if (not isinstance(item, dict) or item.keys() - protocol.ELEMENT_FIELDS
                     or not valid_text(item.get("role"), 80) or not region(item.get("rect"))):
                 return False
             for key, limit in (("identifier", 160), ("label", 120)):
                 text = item.get(key)
                 if not isinstance(text, str) or len(text) > limit or any(0xD800 <= ord(c) <= 0xDFFF for c in text):
                     return False
-            if _creation_role(item["role"]) and ("site" not in item or not re.fullmatch(
+            if not protocol.valid_identity(item):
+                return False
+            if protocol.creation(item) and ("site" not in item or not re.fullmatch(
                     r"ll(?:objc|swift)\.[a-p]{20}", item["identifier"])):
                 return False
             if "site" in item and (not isinstance(item["site"], str) or not re.fullmatch(r"[0-9a-f]{16}", item["site"])):
@@ -275,7 +273,7 @@ def snapshot(c):
         message = read(HOME / "status.json", {}).get("message", "")
     elif rows:
         states = [row["report"]["state"] for row in rows]
-        remaining = sum(state not in ("accepted", "withdrawn", "stopped") for state in states)
+        remaining = sum(state not in protocol.TERMINAL for state in states)
         if remaining:
             message = f"还有 {remaining} 条未完成"
         else:
@@ -404,13 +402,17 @@ class Queue:
             if (r["state"] == "waiting" and last["installID"] == active["id"]
                     and last["result"] == "fixed" and after.is_file() and confirm_frame(t, item, last)):
                 r.update(state="review", message="已采集本轮新版本，请对比后确认")
-            if r["state"] in ("review", "answered"):
+            if r["state"] in ("review", "answered", "waiting"):
                 d = read(t.local / f"{uid}.{number}.decision.json", {})
                 # 外部文件的单条错误不能影响其他标注。由 decide 统一处理过期轮次、
                 # 布尔值冒充数字、未知操作和无效理由，终端直接调用时仍显示错误。
                 if isinstance(d, dict) and d.get("id") == uid:
                     try:
-                        decide(item, d.get("action"), d.get("number"), d.get("comment", ""))
+                        if d.get("action") == "abandon":
+                            # 已先处理新图。若同轮已经进入 review，迟到的放弃不能覆盖证明。
+                            protocol.abandon(item, d.get("number"), d.get("installID"))
+                        else:
+                            decide(item, d.get("action"), d.get("number"), d.get("comment", ""))
                         if d.get("action") == "return" and active.get("identity"):
                             item["returnedAt"] = time.time()
                     except Problem:
@@ -428,6 +430,14 @@ class Queue:
             notify_bound(self)
 
     def action(self, args):
+        if args.op == "abandon":
+            # 设备可能已离线或原页面已删除。Mac 此时仍能持锁结束本轮，下次同步补发结果。
+            item = self.rows.get(args.id)
+            if not item:
+                raise Problem("未找到对应的标注")
+            protocol.abandon(item, args.number, args.installation)
+            save(self.file, self.data)
+            return
         self.sync()
         item = self.rows.get(args.id)
         if not item:
@@ -449,7 +459,9 @@ class Queue:
         if any(i["report"]["state"] == "waiting" for i in self.rows.values()):
             raise Problem("上次安装还有未复拍的标注，请回原页面完成截图后再安装")
         # 所有修复共用一次编译安装。首个受支持页面随启动参数下发，后续由 sync 按证明推进。
-        visits = pages.plan(self.target.c, fixing)
+        # 老版本客户端可能已提交重复实例。仍保留已完成的修改，不能让不可能
+        # 匹配的主元素进入自动导航计划，也不能将其当成通过验收的目标。
+        visits = pages.plan(self.target.c, [i for i in fixing if not protocol.needs_reselection(i["ticket"])])
         options = {}
         if visits:
             first = visits[0]
@@ -458,7 +470,11 @@ class Queue:
         for item in fixing:
             r = item["report"]
             r["rounds"][-1]["installID"] = build
-            r.update(state="waiting", message="已安装，回到原页面后将自动截图")
+            if protocol.needs_reselection(item["ticket"]):
+                r["rounds"][-1]["verification"] = "ambiguous"
+                r.update(state="unverified", message="多个实例共享标识，修改尚未验证。请重新圈选唯一目标。")
+            else:
+                r.update(state="waiting", message="已安装，回到原页面后将自动截图")
             item.pop("resume", None)
         # 启动已成功，先保存安装实例。传输中断时重试同步，不要再次安装。
         save(self.file, self.data)

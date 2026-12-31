@@ -61,11 +61,13 @@ def options():
     p = sub.add_parser("install")
     p.add_argument("--allow-provisioning", action="store_true",
                    help="仅经本人授权允许 Xcode 为指定开发团队创建或更新描述文件")
-    for name in ("send", "accept", "return"):
+    for name in ("send", "accept", "return", "abandon"):
         p = sub.add_parser(name)
         p.add_argument("id")
         if name != "send":
             p.add_argument("number", type=int)
+        if name == "abandon":
+            p.add_argument("installation", help="放弃复拍的本轮安装 UUID，保留修改并标为未验证")
         if name == "return":
             p.add_argument("comment")
     return parser.parse_args()

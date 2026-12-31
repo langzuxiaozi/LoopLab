@@ -51,8 +51,26 @@ struct LoopCapture {
         let inferred: Bool
         var row: RowReference?
         var hierarchy: [String] = []
-        static let repeatedRole = "SwiftUI · 重复实例"
-        var identifiedRowChild: Bool { row != nil && role != Self.repeatedRole }
+        var creationAnchor = false
+        var ambiguous = false
+        static let repeatedRole = LLElement.repeatedSwiftUIRole
+        var identifiedRowChild: Bool { row != nil && !ambiguous }
+        var framework: LLElement.Framework { location != nil || inferred ? .swiftui : .uikit }
+        var identityKind: LLElement.IdentityKind {
+            if creationAnchor { return .creation }
+            if inferred { return .inferred }
+            return identifier.isEmpty ? .none : .business
+        }
+
+        mutating func markAmbiguous() {
+            ambiguous = true
+            // 保留 site，方便对照源码声明。即使以后页面只剩一个同名控件，
+            // 原始标注的 ambiguous 也会阻止把它认作当初选中的实例。
+            if creationAnchor { role = LLElement.repeatedUIKitRole }
+            else if framework == .swiftui { role = Self.repeatedRole }
+            else { role = LLElement.repeatedBusinessRole }
+            description = role
+        }
     }
 
     let image: UIImage
@@ -71,11 +89,20 @@ struct LoopCapture {
     static func resolveRows(_ elements: inout [Element]) {
         var rows = [String: [Int]]()
         var counts = [String: Int]()
+        // SwiftUI 的显式 ID 可能同时出现在透明定位背景和同一控件的无障碍节点上。
+        // 仅将同一位置、无独立绑定的表示视为镜像。别处的同名 UILabel、带自己
+        // site 的 UIView、两个独立的标记都必须参与计数，否则列表换序会误认实例。
+        var markers = [String: CGRect]()
+        for element in elements where element.location != nil && !element.inferred {
+            markers[element.identifier] = element.rect
+        }
         for i in elements.indices {
             let element = elements[i]
-            guard let site = element.site, element.row == nil else { continue }
+            guard !element.identifier.isEmpty, element.row == nil else { continue }
+            if element.site == nil, let marker = markers[element.identifier],
+               marker.contains(CGPoint(x: element.rect.midX, y: element.rect.midY)) { continue }
             counts[element.identifier, default: 0] += 1
-            if !element.inferred { rows[site, default: []].append(i) }
+            if let site = element.site, !element.inferred { rows[site, default: []].append(i) }
         }
         var keys = [Int: String]()
         for i in elements.indices {
@@ -92,8 +119,7 @@ struct LoopCapture {
             // 并与构建端用同一单位计数。组合字符的 Unicode 标量数可能大于 Swift 的字符数。
             guard let parent, counts[elements[parent].identifier] == 1,
                   elements[parent].identifier.unicodeScalars.count > ref.staticLength else {
-                elements[i].role = Element.repeatedRole
-                elements[i].description = Element.repeatedRole
+                elements[i].markAmbiguous()
                 continue
             }
             if keys[parent] == nil {
@@ -110,9 +136,7 @@ struct LoopCapture {
         // 同一个显式 ID 也可能被多张卡片复用。统计整页而非选框中的前六名，
         // 防止复拍时恰好只剩一个可见实例，或通过相同标识的原生节点绕过歧义检查。
         for i in elements.indices where counts[elements[i].identifier, default: 0] > 1 {
-            if elements[i].role == LLElement.repeatedUIKitRole { continue }
-            elements[i].role = Element.repeatedRole
-            elements[i].description = Element.repeatedRole
+            elements[i].markAmbiguous()
         }
     }
 
@@ -154,7 +178,8 @@ struct LoopCapture {
         let items = ranked(around: mark).map { e in
             LLElement(identifier: e.identifier, label: e.label, role: e.role,
                       rect: [e.rect.minX / size.width, e.rect.minY / size.height,
-                             e.rect.width / size.width, e.rect.height / size.height], site: e.site)
+                             e.rect.width / size.width, e.rect.height / size.height], site: e.site,
+                      framework: e.framework, identityKind: e.identityKind, ambiguous: e.ambiguous)
         }
         return items.isEmpty ? nil : items
     }
@@ -243,7 +268,8 @@ struct LoopCapture {
                 "\(role) id=\(identifier.prefix(80)) label=\(name.prefix(80))"
             candidates.append(Element(rect: visible, description: text, identifier: identifier,
                                       label: String(name.unicodeScalars.prefix(120)), role: String(role.prefix(80)),
-                                      site: site, location: location, inferred: inferred, row: row))
+                                      site: site, location: location, inferred: inferred, row: row,
+                                      creationAnchor: creationAnchor))
             #if LOOPLAB_OBSERVATIONS
             // 与遮罩后的候选共同参与排序，只输出最终第一命中的祖先链。
             if let view = object as? UIView {
@@ -344,22 +370,6 @@ struct LoopCapture {
         guard rendered, image.cgImage != nil else { return nil }
         // 二次过滤，防止被遮盖区域内的子视图名称仍出现在文字上下文中。
         var clean = candidates.filter { candidate in !masks.contains { $0.intersects(candidate.rect) } }
-        #if LOOPLAB_TARGET_SCOPE
-        // 同一声明同一标识若出现多个可见实例，只保留常规线索，不能宣称命中具体实例。
-        var repeated = [String: Int]()
-        for e in clean where e.site != nil && e.location == nil {
-            repeated[e.identifier, default: 0] += 1
-        }
-        for i in clean.indices where (repeated[clean[i].identifier] ?? 0) > 1 && clean[i].location == nil {
-            if clean[i].role.hasPrefix(LLElement.creationPrefix) {
-                // 源码模板可以定位，但不能把重复实例误当作同一控件。
-                clean[i].role = LLElement.repeatedUIKitRole
-                clean[i].description = LLElement.repeatedUIKitRole
-            } else {
-                clean[i].site = nil
-            }
-        }
-        #endif
         resolveRows(&clean)
         let controller = top.map { String(describing: type(of: $0)) } ?? "window"
         let screen = "\(controller.prefix(120)) • \(Int(bounds.width))×\(Int(bounds.height))"
@@ -404,7 +414,7 @@ struct LoopCapture {
     /// 验收证明也复用该结果，不能由视图遍历顺序决定同名控件的源码位置。
     func reidentified(_ ticket: LLTicket) -> Element? {
         guard let primary = ticket.elements?.first, !primary.identifier.isEmpty, ticket.rect.count == 4 else { return nil }
-        guard primary.role != Element.repeatedRole, primary.role != LLElement.repeatedUIKitRole else { return nil }
+        guard !primary.isAmbiguous else { return nil }
         let r = ticket.rect
         let area = CGRect(x: r[0] * image.size.width, y: r[1] * image.size.height,
                           width: r[2] * image.size.width, height: r[3] * image.size.height)
@@ -412,8 +422,10 @@ struct LoopCapture {
         // 因此比对标识与创建角色，原先有 site 的目标仍须提供新 site，
         // 由 Mac 用本轮安装的索引核实它与标识是否对应。
         return ranked(around: area).first {
-            $0.role != Element.repeatedRole && $0.role != LLElement.repeatedUIKitRole && $0.identifier == primary.identifier &&
-            $0.role.hasPrefix(LLElement.creationPrefix) == primary.role.hasPrefix(LLElement.creationPrefix) &&
+            !$0.ambiguous && $0.identifier == primary.identifier &&
+            $0.creationAnchor == primary.isCreation &&
+            (primary.framework == nil || primary.framework == $0.framework) &&
+            (primary.identityKind == nil || primary.identityKind == $0.identityKind) &&
             (primary.site == nil || $0.site != nil)
         }
     }
@@ -495,11 +507,14 @@ struct LoopCapture {
                 return Assessment(problem: "滚动范围由 \(saved.extent ?? 0) 变为 \(current.extent ?? 0) 点，无法唯一核对原文字及位置。")
             }
         }
+        if ticket.elements?.first?.isAmbiguous == true {
+            return Assessment(problem: "原标注含重复实例。请放弃本轮复拍后重新圈选。")
+        }
         if let primary = ticket.elements?.first, !primary.identifier.isEmpty, reidentified(ticket) == nil {
             return Assessment(problem: "没有在原选区找到相同的控件或列表实例。")
         }
         // 创建键仅证明声明，不证明动态行或页面生命周期身份。实验版要求本人明确确认复拍。
-        if let primary = ticket.elements?.first, primary.role.hasPrefix(LLElement.creationPrefix) {
+        if let primary = ticket.elements?.first, primary.isCreation {
             guard primary.site != nil else { return Assessment(problem: "原创建标记缺失，请重新圈选。") }
             return Assessment(problem: "UIKit 创建标记只证明控件声明，请核对是否为原来的实例后手动确认复拍。",
                               reflow: layout, manualOnly: true)

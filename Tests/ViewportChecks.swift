@@ -261,7 +261,59 @@ final class ViewportScene: UIResponder, UIWindowSceneDelegate {
                   full.matches(before: image, ticket: ticket(mark)) &&
                   !full.matches(before: image, ticket: wrong), "图像相同时仅擦边的卡片不能作为标题复拍依据")
         try verifyRowIdentity(image)
+        try verifyRepeatedControls(image)
         try verifyReflow()
+    }
+
+    /// 两个价格标签共用业务 ID，排序后坐标和 ID 仍相同，数据却已互换。
+    /// 要同时从旧票据和当前帧拒绝歧义，防止滚动后只有一个可见实例时误认。
+    private func verifyRepeatedControls(_ image: UIImage) throws {
+        typealias Element = LoopCapture.Element
+        let id = "product.price"
+        let site = "0123456789abcdef"
+        let first = CGRect(x: 24, y: 120, width: 120, height: 32)
+        let second = first.offsetBy(dx: 0, dy: 90)
+        func price(_ label: String, _ rect: CGRect, bound: Bool = true) -> Element {
+            Element(rect: rect, description: label, identifier: id, label: label, role: "UILabel",
+                    site: bound ? site : nil, location: nil, inferred: false)
+        }
+        func frame(_ elements: [Element]) -> LoopCapture {
+            var clean = elements
+            LoopCapture.resolveRows(&clean)
+            return LoopCapture(image: image, screen: "Market", elements: clean, environment: "", browse: nil, viewport: nil)
+        }
+        func ticket(_ capture: LoopCapture) -> LLTicket {
+            let size = image.size
+            return LLTicket(id: UUID().uuidString, note: "价格", kind: "fix", created: 0, sent: false,
+                            installID: UUID().uuidString, screen: capture.screen, context: "",
+                            rect: [first.minX / size.width, first.minY / size.height,
+                                   first.width / size.width, first.height / size.height],
+                            elements: capture.targets(around: first))
+        }
+        let single = frame([price("100", first)])
+        let unique = ticket(single)
+        try check(single.reidentified(unique)?.identifier == id, "唯一的业务 ID 能正常复拍")
+        for bound in [true, false] {
+            let pair = frame([price("100", first, bound: bound), price("200", second, bound: bound)])
+            let swapped = frame([price("200", first, bound: bound), price("100", second, bound: bound)])
+            let old = ticket(pair)
+            let primary = old.elements?.first
+            try check(primary?.identityKind == .business && primary?.isAmbiguous == true &&
+                      primary?.site == (bound ? site : nil), "业务 ID 重复时保留声明和歧义")
+            try check(swapped.reidentified(old) == nil && single.reidentified(old) == nil &&
+                      swapped.reidentified(unique) == nil, "新旧任一帧重复都拒绝认领")
+        }
+        let marker = Element(rect: first, description: "", identifier: id, label: "", role: "SwiftUI",
+                             site: site, location: "Card.swift:2", inferred: false)
+        let mirror = frame([marker, price("100", first, bound: false)])
+        try check(mirror.elements.allSatisfy { !$0.ambiguous }, "SwiftUI 同一控件的背景与无障碍节点只计一次")
+        let distinct = frame([marker, price("200", second, bound: false)])
+        try check(distinct.elements.allSatisfy { $0.ambiguous }, "不同位置的同名原生控件不能当作镜像")
+        let anchored = Element(rect: first, description: "", identifier: "llswift.abcdefghijklmnopabcd",
+                               label: "", role: "UILabel", site: site, location: nil, inferred: false, creationAnchor: true)
+        let repeated = ticket(frame([anchored, anchored]))
+        try check(repeated.elements?.first?.isCreation == true && repeated.elements?.first?.isAmbiguous == true &&
+                  frame([anchored]).reidentified(repeated) == nil, "重复创建实例保留创建来源并拒绝手动认领")
     }
 
     /// 构造真实的多段排版重排。变高后的横线必须按实测增量对齐，且重名、错位与错页不能降级。

@@ -1,4 +1,4 @@
-"""用临时目录和 Mac 上的 Swift 执行手机票据归属及整批发送检查，无需模拟器。"""
+"""用临时目录和 Swift 执行手机票据归属及整批发送检查，无需模拟器。"""
 from pathlib import Path
 import subprocess
 import sys
@@ -52,7 +52,8 @@ def verify():
                           'func prepare() throws -> URL { URL(fileURLWithPath: CommandLine.arguments[1]) }\n' +
                           storage + "}\n" + TEST)
         binary = work / "StoreChecks"
-        subprocess.run(["xcrun", "--sdk", "macosx", "swiftc", "-swift-version", "5",
+        compiler = ["xcrun", "--sdk", "macosx", "swiftc"] if sys.platform == "darwin" else ["swiftc"]
+        subprocess.run([*compiler, "-swift-version", "5",
                         "-parse-as-library", "-warnings-as-errors", "-module-cache-path", work / "Modules",
                         ROOT / "Shared/Wire.swift", work / "LoopBuild.swift", checks, "-o", binary],
                        check=True, timeout=120, cwd=work)
@@ -63,7 +64,9 @@ def verify():
 
 # 仅用固定几何和内存字节代替 UIKit 截图。保存、单条提交、读取与批量发送均使用生产 actor。
 CAPTURE = r'''
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 struct LoopMark { let bounds = CGRect(x: 1, y: 2, width: 10, height: 10) }
 struct LoopCapture {
@@ -72,7 +75,8 @@ struct LoopCapture {
     let browse: String? = nil
     let viewport: LLViewport? = nil
     func context(around rect: CGRect) -> String { "" }
-    func targets(around rect: CGRect) -> [LLElement]? { nil }
+    var elements: [LLElement]? = nil
+    func targets(around rect: CGRect) -> [LLElement]? { elements }
     func attachments(for mark: LoopMark) -> (base: Data, marked: Data, crop: Data)? {
         (Data([1]), Data([2]), Data([3]))
     }
@@ -229,6 +233,47 @@ struct Checks {
         print("发送清单写入失败后原草稿保留，重试沿用同一标注。")
         print("指定草稿清理通过，错签名来源和已发送票据均保留。")
         print("安装来源隔离通过，保留有效历史，跨工程整批拒绝，其他来源原始票据未变。")
+        var duplicate = capture
+        duplicate.elements = [LLElement(identifier: "shared", label: "", role: "UILabel", rect: [],
+                                        site: nil, framework: .uikit, identityKind: .business, ambiguous: true)]
+        let count = try await store.all().count
+        do {
+            _ = try await store.save(duplicate, mark: mark, note: "重复", kind: "fix", sendNow: true)
+            preconditionFailure("重复主元素不能保存为修复")
+        } catch LoopStore.Failure.mismatch { }
+        let question = try await store.save(duplicate, mark: mark, note: "重复", kind: "ask", sendNow: true)
+        let updated = try await store.all()
+        precondition(question == .submitted && updated.count == count + 1)
+        // 旧票据只含中文角色。新票据优先使用结构字段，换语言后仍然能识别。
+        let legacy = LLElement(identifier: "id", label: "", role: "UIKit · 重复实例", rect: [], site: nil)
+        let decoded = try JSONDecoder().decode(LLElement.self, from: JSONEncoder().encode(legacy))
+        precondition(decoded.isCreation && decoded.isAmbiguous)
+        let waitingID = try add(LoopBuild.id)
+        let reportPath = incoming.appendingPathComponent(waitingID + ".json")
+        let round = LLRound(number: 1, request: "", reply: "", installID: LoopBuild.id, result: "fixed")
+        func update(_ state: String) throws {
+            let report = LLReport(id: waitingID, state: state, message: "", rounds: [round])
+            try JSONEncoder().encode(report).write(to: reportPath, options: .atomic)
+        }
+        try update("waiting")
+        for (number, install) in [(1, UUID().uuidString), (2, LoopBuild.id)] {
+            do {
+                try await store.decide(LLDecision(id: waitingID, number: number, action: "abandon",
+                                                  comment: "", installID: install))
+                preconditionFailure("放弃复拍必须匹配本轮和安装")
+            } catch LoopStore.Failure.changed { }
+        }
+        try await store.decide(LLDecision(id: waitingID, number: 1, action: "abandon", comment: "", installID: LoopBuild.id))
+        let requested = try await store.all().first { $0.ticket.id == waitingID }
+        precondition(requested?.state == "abandoning")
+        try update("unverified")
+        let finished = try await store.all().first { $0.ticket.id == waitingID }
+        precondition(finished?.state == "unverified" && finished?.entry.editable == true &&
+                     finished?.report?.capturedRounds.isEmpty == true)
+        try update("review")
+        let reviewed = try await store.all().first { $0.ticket.id == waitingID }
+        precondition(reviewed?.state == "review" && reviewed?.decision == nil)
+        print("重复实例提问、拒绝无效修复、跨包放弃保护、未验证终态及迟到意图处理通过。")
     }
 }
 '''

@@ -3,6 +3,7 @@ import os
 import time
 
 import common
+from ticket_protocol import TERMINAL
 import management
 import observations
 from common import read, selection, valid_id
@@ -203,7 +204,7 @@ def route(q, op, a, session):
         out, imgs = illustrate(q, rows, a.get("include_screenshot"), locations=source_locations(q, rows))
         return dict(out, state="shown", line="已读取标注与可用图片"), imgs
     if op == "inbox_pending":
-        rows = [i for i in q.rows.values() if not i.get("archived") and i["report"]["state"] not in ("accepted", "withdrawn", "stopped")]
+        rows = [i for i in q.rows.values() if not i.get("archived") and i["report"]["state"] not in TERMINAL]
         if a.get("id"):
             rows = [i for i in rows if i["ticket"]["id"] == a["id"]]
         if a.get("send_id"):

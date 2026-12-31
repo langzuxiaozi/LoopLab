@@ -428,7 +428,7 @@ enum TicketGroup: String, CaseIterable {
 }
 
 enum TicketStage: String {
-    case draft, sent, working, stopping, stopped, withdrawn, building, waiting, review, answered, accepted, failed, unknown
+    case draft, sent, working, stopping, stopped, withdrawn, building, waiting, review, answered, accepted, unverified, failed, unknown
 
     /// 已发出的任务可能尚未领取。此时可以启动监听，但实际处理、构建和复拍期间禁止切换。
     var inProgress: Bool { self == .working || self == .stopping || self == .building || self == .waiting }
@@ -437,7 +437,7 @@ enum TicketStage: String {
         switch self {
         case .draft: return .draft
         case .sent, .working, .stopping, .building, .waiting: return .sent
-        case .stopped, .withdrawn: return .inactive
+        case .stopped, .withdrawn, .unverified: return .inactive
         case .review, .answered: return .review
         case .accepted: return .closed
         case .failed, .unknown: return .failure
@@ -457,6 +457,7 @@ enum TicketStage: String {
         case .review: return "待验收"
         case .answered: return "已回复"
         case .accepted: return "已完成"
+        case .unverified: return "已结束 · 未验证"
         case .failed: return "处理失败"
         case .unknown: return "未知状态"
         }

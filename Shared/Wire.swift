@@ -3,15 +3,32 @@ import Foundation
 /// 仅保存已脱敏、与最终选区相交的语义元素。site 是不含路径的构建内索引键，
 /// 具体文件和行列由 Mac 对照该安装的索引与本轮源码摘要自行确定。
 struct LLElement: Codable {
-    // 创建锚点和业务 ID 都通过 identifier 传递。业务方也能取一个形似内部键的名字，
-    // 因此用采集时确定的 role 区分来源。这里的常量也要与 Tools/workflow.py 对齐。
+    // 创建锚点和业务 ID 共用 identifier，甚至可以同名。新票据直接声明来源和歧义，
+    // 只有旧票据才需要从中文展示文字还原。编译期的 site 本身不能证明实例唯一。
+    enum Framework: String, Codable { case uikit, swiftui }
+    enum IdentityKind: String, Codable { case business, inferred, creation, none }
     static let creationPrefix = "UIKit · 创建 · "
     static let repeatedUIKitRole = "UIKit · 重复实例"
+    static let repeatedBusinessRole = "UIKit · 重复业务标识"
+    static let repeatedSwiftUIRole = "SwiftUI · 重复实例"
+    static let ambiguousHint = "此控件无法唯一复拍，请重圈有唯一标识的目标，或改为提问。"
     let identifier: String
     let label: String
     let role: String
     let rect: [Double]
     let site: String?
+    var framework: Framework? = nil
+    var identityKind: IdentityKind? = nil
+    var ambiguous: Bool? = nil
+
+    var isCreation: Bool {
+        if let identityKind { return identityKind == .creation }
+        return role.hasPrefix(Self.creationPrefix) || role == Self.repeatedUIKitRole
+    }
+
+    var isAmbiguous: Bool {
+        ambiguous ?? [Self.repeatedSwiftUIRole, Self.repeatedUIKitRole, Self.repeatedBusinessRole].contains(role)
+    }
 }
 
 /// 仅业务 App 写入。UUID 贯穿手机和 Mac，与目录、分支、显示顺序无关。
@@ -148,7 +165,7 @@ struct LLReport: Codable, Identifiable {
     var capturedRounds: [LLRound] {
         rounds.filter { round in
             round.number > 0 && round.result == "fixed" && !round.installID.isEmpty &&
-                !(round.number == rounds.last?.number && (state == "waiting" || state == "building"))
+                !(round.number == rounds.last?.number && ["waiting", "building", "unverified"].contains(state))
         }
     }
 }
@@ -159,6 +176,9 @@ struct LLDecision: Codable {
     let number: Int
     let action: String
     let comment: String
+    // 同一轮安装失败后可能换包。放弃复拍只对用户明确看到的那个安装有效。
+    var installID: String? = nil
+    static let abandonNotice = "只结束这条标注的本轮复拍，保留代码修改和历史，结果记为未验证。可重新圈选。"
 }
 
 /// 与 Mac 的位置解析结果保持一致。这里仅展示相对路径，绝不拼接或打开任意本地文件。
@@ -205,10 +225,10 @@ extension LLTicket {
         let identifier = element.identifier
         // 无标识控件的内部键只供跨构建匹配。界面保留角色和重复实例提示，
         // 不将临时生成的哈希暴露给用户或误当作业务 ID。
-        if element.role.hasPrefix(LLElement.creationPrefix) || element.role == LLElement.repeatedUIKitRole {
+        if element.isCreation || element.isAmbiguous {
             return element.role
         }
-        if identifier.hasPrefix("ll6.") {
+        if element.identityKind == .inferred || (element.identityKind == nil && identifier.hasPrefix("ll6.")) {
             if element.role != "SwiftUI", !element.role.isEmpty { return element.role }
             let kind = identifier.split(separator: ".").dropFirst().first
             return kind.map { "SwiftUI " + $0 } ?? "SwiftUI"
@@ -227,6 +247,7 @@ struct LLBatchProgress {
     private(set) var accepted = 0
     private(set) var ready = 0
     private(set) var waiting = 0
+    private(set) var unverified = 0
     private(set) var moved = 0
     private var pages = Set<String>()
 
@@ -243,6 +264,7 @@ struct LLBatchProgress {
             case "accepted": accepted += 1
             case "review", "answered": ready += 1
             case "waiting": waiting += 1
+            case "unverified": unverified += 1
             default: break
             }
         }
@@ -253,6 +275,7 @@ struct LLBatchProgress {
         var parts = ["已接受 \(accepted)/\(total)"]
         if ready > 0 { parts.append("待确认 \(ready)") }
         if waiting > 0 { parts.append("待复拍 \(waiting)") }
+        if unverified > 0 { parts.append("未验证 \(unverified)") }
         if moved > 0 { parts.append("已转下轮 \(moved)") }
         return parts.joined(separator: " · ")
     }
@@ -298,7 +321,7 @@ struct LLTrashRequest: Codable {
             runID = state == "working" ? (report?.operationID ?? report?.sendID) : nil
         }
         // 两端只按当前快照展示入口。真正写入时 Mac 还会核对版本、来源和批次归属。
-        var editable: Bool { ["draft", "sent", "review", "answered", "accepted", "failed", "withdrawn", "stopped"].contains(state) }
+        var editable: Bool { ["draft", "sent", "review", "answered", "accepted", "failed", "withdrawn", "stopped", "unverified"].contains(state) }
         func allows(_ action: Action?) -> Bool {
             switch action {
             case .withdraw: return state == "sent"

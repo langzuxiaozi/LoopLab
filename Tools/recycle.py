@@ -5,7 +5,7 @@ import re
 from common import Problem, valid_id, read
 
 RETENTION = 30 * 86400
-IDLE = {"draft", "accepted", "answered", "review", "failed", "withdrawn", "stopped"}
+IDLE = {"draft", "accepted", "answered", "review", "failed", "withdrawn", "stopped", "unverified"}
 ALLOWED = {"delete": IDLE | {"sent"}, "restore": IDLE, "withdraw": {"sent"},
            "resend": {"withdrawn", "stopped"}}
 

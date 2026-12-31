@@ -377,6 +377,13 @@ final class Workspace: ObservableObject {
         perform(["send", item.id], label: "加入待处理队列")
     }
 
+    func abandon(_ item: Annotation, scope: [String]) {
+        // 确认期间用户可能切换条目或已经收到了复拍，不能重新读取新一轮编号代替原值。
+        guard canAct, snapshot.scope == scope, selected?.key == item.key,
+              selected?.stage == .waiting, let round = item.current, !round.installID.isEmpty else { return }
+        perform(["abandon", item.id, String(round.number), round.installID], label: "结束本轮复拍")
+    }
+
     func decide(_ item: Annotation, accept: Bool) {
         guard item.canReview, selected?.key == item.key, let current = item.current else { return }
         let comment = comments[item.key, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)

@@ -352,10 +352,24 @@ final class LoopInbox: UIView {
             body.addArrangedSubview(label)
         }
         recordActions(selected.entry)
-        if selected.state == "waiting", selected.round?.installID == LoopBuild.id {
-            body.addArrangedSubview(LoopUI.button("recapture", "手动复拍", symbol: "camera") { [weak self] in
-                self?.previewCapture(selected)
-            })
+        if selected.state == "waiting", let round = selected.round, round.installID == LoopBuild.id {
+            if ticket.elements?.first?.isAmbiguous != true {
+                body.addArrangedSubview(LoopUI.button("recapture", "手动复拍", symbol: "camera") { [weak self] in
+                    self?.previewCapture(selected)
+                })
+            }
+            let decision = LLDecision(id: ticket.id, number: round.number, action: "abandon",
+                                      comment: "", installID: round.installID)
+            let confirm = UIAction(title: "确认结束并标记未验证", attributes: .destructive) { [weak self] _ in
+                self?.perform { try await LoopStore.shared.decide(decision) }
+            }
+            var config = UIButton.Configuration.tinted()
+            config.title = "放弃本轮复拍"
+            let button = UIButton(configuration: config)
+            button.accessibilityIdentifier = "loop.abandonCapture"
+            button.menu = UIMenu(title: LLDecision.abandonNotice, children: [confirm])
+            button.showsMenuAsPrimaryAction = true
+            body.addArrangedSubview(button)
         }
         let awaiting = selected.report?.awaitingReply == true
         if let pending = selected.pendingNote, !pending.isEmpty {

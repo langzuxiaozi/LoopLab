@@ -99,6 +99,12 @@ private struct TicketInspector: View {
         var id: String { request.id }
     }
     @State private var stopIntent: StopIntent?
+    private struct AbandonIntent: Identifiable {
+        let item: Annotation
+        let scope: [String]
+        var id: String { item.id }
+    }
+    @State private var abandonIntent: AbandonIntent?
 
     private var note: Binding<String> {
         Binding(get: { workspace.comments[item.key] ?? "" },
@@ -305,6 +311,18 @@ private struct TicketInspector: View {
                     .font(.caption)
             } else {
                 Text("请在当前 Codex 会话中继续，不会启动独立任务。").font(.caption)
+            }
+        case .waiting:
+            Button("放弃本轮复拍", role: .destructive) {
+                abandonIntent = AbandonIntent(item: item, scope: workspace.snapshot.scope)
+            }
+            .accessibilityIdentifier("mac.abandon")
+            .alert(item: $abandonIntent) { intent in
+                Alert(title: Text("结束本轮复拍？"),
+                      message: Text("保留代码修改和历史，结果标为未验证。继续处理此目标时请重新圈选。"),
+                      primaryButton: .destructive(Text("放弃复拍")) {
+                          workspace.abandon(intent.item, scope: intent.scope)
+                      }, secondaryButton: .cancel(Text("继续等待")))
             }
         case .review, .answered:
             let blocked = item.stage == .review && workspace.verifiedImageKey != item.key

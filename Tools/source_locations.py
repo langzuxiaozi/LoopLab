@@ -6,6 +6,7 @@ import json
 import re
 
 from common import valid_id
+from ticket_protocol import ambiguous
 
 
 # 从文件末尾的 locate 读起。把价格标签的声明下移一行，结构键可以不变，旧行号却失效了。
@@ -292,7 +293,7 @@ def locate(root, tickets, sources):
                 location = dict(elementIndex=index, **exact[key])
                 # 某个声明准确并不代表可确定其可见实例。统一沿用手机的歧义标记，
                 # 仍返回已核实的模板位置供人工判断，避免工作台误报已经定位具体行。
-                if element.get("role") in ("SwiftUI · 重复实例", "UIKit · 重复实例"):
+                if ambiguous(element):
                     location["kind"] = "ambiguous"
                 locations[key[0]].append(location)
             else:
@@ -306,7 +307,7 @@ def locate(root, tickets, sources):
             if choices:
                 # 即使全工程只搜到一次，静态扫描也不知道该分支当时是否执行。
                 # 一旦较强的线索有结果就停止，不能用唯一的文案替复用的业务 ID 做选择。
-                kind = "candidate" if len(choices) == 1 else "ambiguous"
+                kind = "candidate" if len(choices) == 1 and not ambiguous(element) else "ambiguous"
                 locations[uid].extend(dict(elementIndex=index, kind=kind, match=match, **p) for p in choices)
                 break
     return locations

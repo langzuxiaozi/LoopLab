@@ -165,7 +165,7 @@ def manage_send(q, op, a, session):
         # 草稿没有本地副本就不能恢复，故只隐藏，不删除任何协议文件。
         # 草稿在隐藏期间仍可能从手机发送。恢复只解除本地隐藏，不能因为状态
         # 已变成 sent 而永久阻塞这条新要求，之后仍通过正常的认领流程处理。
-        if archive and any(row.get("mcpSend") or row["report"]["state"] not in ("accepted", "draft", "answered")
+        if archive and any(row.get("mcpSend") or row["report"]["state"] not in ("accepted", "draft", "answered", "unverified")
                            for row in rows):
             raise Refused("busy", "未完成的修复须先处理或停止")
         for row in rows:
