@@ -1,0 +1,81 @@
+name: LoopLab regression
+
+"on":
+  push:
+    branches: [experiment/objc-creation-anchor]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0.3"
+      - name: Check Swift and load the bundled libclang
+        run: |
+          swiftc --version
+          python --version
+          python -m pip install --only-binary=:all: libclang==18.1.1
+          python - <<'PY' >> "$GITHUB_ENV"
+          from pathlib import Path
+          from clang import cindex
+          lib = (Path(cindex.__file__).parent / "native/libclang.so").resolve(strict=True)
+          cindex.Config.set_library_file(str(lib))
+          cindex.Index.create()
+          print(f"LOOPLAB_LIBCLANG={lib}")
+          PY
+      - name: Python tests including Objective-C AST
+        run: python -B -Werror -m unittest discover -s Tests -v
+      - name: Protocol and storage
+        run: |
+          python -B Tests/verify_protocol.py
+          python -B Tests/verify_store.py
+      - name: SwiftParser and 50,000 creation sites
+        run: |
+          python -B Tests/verify_sites.py
+          python -B Tests/verify_build_index.py
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify the Mac app
+        run: |
+          xcodebuild -version
+          xcrun swiftc --version
+          /usr/bin/python3 --version
+          Tools/build-mac
+      - name: System Python tests
+        run: /usr/bin/python3 -B -Werror -m unittest discover -s Tests -v
+      - name: Protocol, storage and SwiftParser
+        run: |
+          /usr/bin/python3 -B Tests/verify_protocol.py
+          /usr/bin/python3 -B Tests/verify_store.py
+          /usr/bin/python3 -B Tests/verify_sites.py
+      - name: Voyage guide and batch presentation
+        run: |
+          /usr/bin/python3 -B Tests/verify_guide.py
+          /usr/bin/python3 -B Tests/verify_batch_ui.py
+      - name: Compile the UIKit harness for the simulator
+        run: /usr/bin/python3 -B Tests/verify_viewport.py --build-only
+      - name: Check target isolation in unsigned iPhoneOS builds
+        run: /usr/bin/python3 -B Tests/verify_targets.py
