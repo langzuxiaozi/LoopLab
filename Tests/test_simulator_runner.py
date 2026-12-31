@@ -74,8 +74,8 @@ class SimulatorRunner(unittest.TestCase):
         self.assertTrue(check)
         self.assertGreater(timeout, 0)
         if args[0] == sys.executable:
-            step = args[2].name
-            self.assertEqual(args, [sys.executable, "-B", Path(__file__).resolve().with_name(step),
+            step = args[3].name
+            self.assertEqual(args, [sys.executable, "-B", "-u", Path(__file__).resolve().with_name(step),
                                     "--simulator", NEW])
         else:
             step = args[2]
@@ -121,7 +121,7 @@ class SimulatorRunner(unittest.TestCase):
         self.assertEqual(self.calls, ["create", "boot", "bootstatus", "shutdown", "delete"])
 
     def test_either_suite_fails_run_both_and_cleanup(self):
-        for script, error in (("verify_viewport.py", subprocess.TimeoutExpired("viewport", 360)),
+        for script, error in (("verify_viewport.py", subprocess.TimeoutExpired("viewport", 600)),
                               ("verify_creation_simulator.py", subprocess.CalledProcessError(1, "creation"))):
             with self.subTest(script=script), self.assertRaisesRegex(RuntimeError, script):
                 self.calls.clear()

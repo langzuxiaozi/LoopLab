@@ -18,15 +18,15 @@
 
 ## 在模拟器上验证两次安装
 
-双 Target 检查后，[运行脚本](../Tests/run_simulator.py)选择已安装、与当前 Xcode 模拟器 SDK 兼容的 iOS 17 或更高版本正式运行时，创建并启动一台临时 iPhone。它只向新设备的 UDID 安装测试包，结束时尝试关闭并删除这台设备。找不到兼容运行时会报错。
+双 Target 检查后，[运行脚本](../Tests/run_simulator.py)从已安装的 iOS 17 及以上正式版运行时中选择与当前 Xcode 模拟器 SDK 兼容的最新版本。脚本新建并启动一台临时 iPhone，只用新设备的 UDID 安装测试包，结束时尝试关闭并删除这台设备。找不到兼容运行时会报错。
 
 第一组运行[视口检查](../Tests/ViewportChecks.swift)，覆盖页签、列表锚点、选区、重复实例、重排、手动复拍和导航。即使该组失败，脚本仍会尝试第二组。任一组失败都会使整个步骤失败。
 
-第二组用[独立样例](../Tests/Fixtures/Creation)和临时工作台运行[创建定位检查](../Tests/verify_creation_simulator.py)。
+第二组用[独立样例](../Tests/Fixtures/Creation)和临时工作台运行[创建定位检查](../Tests/verify_creation_simulator.py)。Mac 按安装号读取应用内结果，要求首版完成 9 项、新版完成 12 项，再独立核对源码和复拍证明。
 
 1. **首次安装**前，脚本用项目的虚拟文件映射分别编译 OC 和 Swift 源码。[测试应用](../Tests/CreationChecks.swift)截取 UIKit 窗口，按两个标签的边界各提交一条修复标注。两个标签的 `accessibilityIdentifier` 都应为空。Mac 从应用容器同步票据，按原文核对 `price` 和 `title` 的创建行列。
 2. 脚本将两处声明各下移一行，更新文案，用同一 Bundle ID 和新安装号**覆盖安装**，保留原票据和底图。结构键应保持稳定，`site` 应变化。旧票据不得精确命中新源码，新帧须能定位到新行。
-3. 确认两个标签均拒绝自动复拍后，测试在收件箱中**逐条打开详情**，触发「手动复拍」和「保存复拍」按钮。仅打开预览不能提交。保存后，Mac 用 `Queue.sync` 核对新截图、两版安装索引和每条标注的手动复拍证明，状态应停在待验收（`review`）。
+3. 确认系统拒绝为这两个标签自动复拍后，测试在收件箱中**逐条打开详情**，触发「手动复拍」和「保存复拍」按钮。仅打开预览不能提交。保存后，Mac 用 `Queue.sync` 同步新截图，核对两版安装索引和每条标注的手动复拍证明。状态应停在待验收（`review`）。
 
 测试用固定改动模拟修复，直接触发按钮的 `.touchUpInside` 动作。手指圈选、实际工程编译参数的自动提取、开发签名和真机安装仍需另行验证。
 
@@ -55,12 +55,18 @@ python -B Tests/verify_sites.py
 python -B Tests/verify_build_index.py
 ```
 
-在安装完整 Xcode 的 Apple 芯片 Mac 上，用 `xcodebuild -version` 和 `xcrun swiftc --version` 核对工具链，用 `xcrun simctl list runtimes` 确认有兼容的 iOS 17 或更高版本运行时。只复现模拟器步骤时，执行下方创建 `deps`、安装 libclang 和运行 `Tests/run_simulator.py` 的三行即可，无需提前启动设备。
+在安装完整 Xcode 的 Apple 芯片 Mac 上，用 `xcodebuild -version` 和 `xcrun swiftc --version` 核对工具链，用 `xcrun simctl list runtimes` 确认有兼容的 iOS 17 或更高版本运行时。单独复现模拟器检查时运行以下三行，无需提前启动设备。
+
+```bash
+deps="$(mktemp -d)"
+/usr/bin/python3 -m pip install --target "$deps" --only-binary=:all: libclang==18.1.1
+PYTHONPATH="$deps" /usr/bin/python3 -B -u Tests/run_simulator.py
+```
+
+在同一终端复现其余 macOS 步骤时，沿用上方的临时依赖目录。
 
 ```bash
 Tools/build-mac
-deps="$(mktemp -d)"
-/usr/bin/python3 -m pip install --target "$deps" --only-binary=:all: libclang==18.1.1
 PYTHONPATH="$deps" /usr/bin/python3 -B -Werror Tests/ci_python.py
 /usr/bin/python3 -B Tests/verify_protocol.py
 /usr/bin/python3 -B Tests/verify_store.py
@@ -68,7 +74,6 @@ PYTHONPATH="$deps" /usr/bin/python3 -B -Werror Tests/ci_python.py
 /usr/bin/python3 -B Tests/verify_guide.py
 /usr/bin/python3 -B Tests/verify_batch_ui.py
 /usr/bin/python3 -B Tests/verify_targets.py
-PYTHONPATH="$deps" /usr/bin/python3 -B -u Tests/run_simulator.py
 ```
 
 本地只检查视口测试包的编译、链接和临时签名时，可执行 `/usr/bin/python3 -B Tests/verify_viewport.py --build-only`。此命令不会启动模拟器或执行两组运行时检查。

@@ -49,10 +49,10 @@ def inventory():
 
 def run_checks(udid):
     failures = []
-    for script, timeout in [("verify_viewport.py", 360), ("verify_creation_simulator.py", 480)]:
+    for script, timeout in [("verify_viewport.py", 600), ("verify_creation_simulator.py", 900)]:
         print(f"开始运行 {script}", flush=True)
         try:
-            subprocess.run([sys.executable, "-B", HERE / script, "--simulator", udid],
+            subprocess.run([sys.executable, "-B", "-u", HERE / script, "--simulator", udid],
                            check=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError) as error:
             print(f"{script} 失败，{error}", file=sys.stderr, flush=True)

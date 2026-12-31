@@ -93,10 +93,11 @@ def compile_app(work, device, build, original, version):
 }}
 ''')
     modules = ["Viewport", "Navigation", "Capture", "Editor", "Inbox", "Store", "ObjCAnchor", "Transfer"]
-    command(*compiler, "-DDEBUG", "-DLOOPLAB_TARGET_SCOPE", "-module-name", "CreationChecks",
+    command(*compiler, "-whole-module-optimization", "-Onone",
+            "-DDEBUG", "-DLOOPLAB_TARGET_SCOPE", "-module-name", "CreationChecks",
             "-import-objc-header", folder / "OCLabel.h", ROOT / "Shared/Wire.swift", constants,
             *(ROOT / "Overlay" / (name + ".swift") for name in modules),
-            HERE / "CreationChecks.swift", objc, swift, "-o", app / "CreationChecks", timeout=150)
+            HERE / "CreationChecks.swift", objc, swift, "-o", app / "CreationChecks", timeout=300)
     info = dict(CFBundleIdentifier=device.bundle, CFBundleExecutable="CreationChecks", CFBundleName="CreationChecks",
                 CFBundlePackageType="APPL", CFBundleVersion=str(version), CFBundleShortVersionString=f"{version}.0",
                 MinimumOSVersion="17.0", CFBundleSupportedPlatforms=["iPhoneSimulator"], UIDeviceFamily=[1, 2],

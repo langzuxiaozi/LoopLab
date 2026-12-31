@@ -97,7 +97,7 @@ Tools/mcp-call quare_settings '{}'
 
 上面的 `--build-only` 仅用于本地编译和签名检查。要运行与 CI 相同的 UIKit 测试，请按[模拟器复现步骤](ci.md#在本地复现)准备 libclang 和 iOS 17 或更高版本运行时。`Tests/run_simulator.py` 会新建临时 iPhone，运行 66 项视口检查，再用两次安装验证 OC 和 Swift 创建定位与手动复拍，最后清理临时设备。无需指定或启动已有模拟器。
 
-For the same UIKit checks as CI, follow the [local setup](ci.md#在本地复现). `Tests/run_simulator.py` creates a temporary iPhone simulator, runs the 66 viewport checks and the two-install creation and recapture test, then removes the device. The optional `--build-only` command above only builds and signs the viewport app.
+To run the UIKit checks from CI, follow the [local setup](ci.md#在本地复现). `Tests/run_simulator.py` creates a temporary iPhone simulator, runs 66 viewport checks, tests creation anchors and recapture across two installations, then removes the device. The optional `--build-only` command above only builds and signs the viewport app.
 
 | 现象 / Symptom | 排查方式 / Check |
 | --- | --- |

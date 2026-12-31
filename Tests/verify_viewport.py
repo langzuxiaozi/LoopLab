@@ -24,13 +24,16 @@ def build(folder, identifier):
     # 以最低支持的宿主部署版本编译真实截图代码。即使运行在较新模拟器上，
     # 也能在编译阶段发现 automationElements 等新 API 缺少可用性检查的问题。
     deployment = "15.0"
+    # 新模拟器首次启动时，系统服务与 swiftc 争用内存。整模块只启动一次 Swift 前端，
+    # 避免每个主文件各自解析其余源码。保留 Debug 检查，并为 SDK 冷缓存留出时间。
     command("xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target", f"arm64-apple-ios{deployment}-simulator",
             "-module-cache-path", folder / "Modules", "-swift-version", "5", "-warnings-as-errors",
+            "-whole-module-optimization", "-Onone",
             "-DDEBUG", "-DLOOPLAB_NAVIGATION", "-import-objc-header", ROOT / "Tools/Navigation.h",
             "-parse-as-library", ROOT / "Shared/Wire.swift", ROOT / "Overlay/Viewport.swift", ROOT / "Overlay/Navigation.swift",
             ROOT / "Overlay/Capture.swift", ROOT / "Overlay/Editor.swift", ROOT / "Overlay/Inbox.swift",
             ROOT / "Overlay/Store.swift", ROOT / "Tests/ViewportChecks.swift",
-            "-o", app / "ViewportChecks", timeout=120)
+            "-o", app / "ViewportChecks", timeout=300)
     info = dict(CFBundleIdentifier=identifier, CFBundleName="ViewportChecks", CFBundleExecutable="ViewportChecks",
                 CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
                 MinimumOSVersion=deployment, CFBundleSupportedPlatforms=["iPhoneSimulator"], UIDeviceFamily=[1, 2],
@@ -50,7 +53,7 @@ def run(sim, identifier, app):
     if subprocess.run(["xcrun", "simctl", "get_app_container", sim, identifier], timeout=20,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         raise RuntimeError("临时测试包标识冲突")
-    command("xcrun", "simctl", "install", sim, app)
+    command("xcrun", "simctl", "install", sim, app, timeout=90)
     try:
         data = Path(command("xcrun", "simctl", "get_app_container", sim, identifier, "data"))
         command("xcrun", "simctl", "launch", sim, identifier)
