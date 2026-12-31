@@ -107,14 +107,31 @@ final class ViewportScene: UIResponder, UIWindowSceneDelegate {
         return list
     }
 
-    private func settle(_ host: UIWindow) async throws {
-        // UIKit 在更换根控制器或切换页签后异步完成布局。等待实际过渡结束，超时记为失败。
+    private func settle(_ host: UIWindow, expecting tab: String? = nil) async throws {
+        // iOS 18 切换嵌套页签时，最外层导航控制器可能从未参与过渡。
+        // 只等根控制器会把动画中的一帧交给 restore，它会正确地拒绝改变页面。
+        // 只读已挂载的视图，等待真正选中的页面，不能为检查而加载后台页签。
+        func settled(_ page: UIViewController) -> Bool {
+            guard page.viewIfLoaded?.window === host, page.transitionCoordinator == nil,
+                  !page.isBeingPresented, !page.isBeingDismissed else { return false }
+            if let tabs = page as? UITabBarController {
+                guard let selected = tabs.selectedViewController else { return false }
+                return settled(selected)
+            }
+            if let nav = page as? UINavigationController {
+                guard let visible = nav.visibleViewController else { return false }
+                return settled(visible)
+            }
+            return page.children.allSatisfy { $0.viewIfLoaded?.window !== host || settled($0) }
+        }
         for _ in 0..<60 {
             try await Task.sleep(nanoseconds: 40_000_000)
             host.layoutIfNeeded()
-            if host.isKeyWindow, host.rootViewController?.transitionCoordinator == nil { return }
+            guard host.isKeyWindow, let root = host.rootViewController, settled(root) else { continue }
+            if let tab, LoopPosition.observe(host)?.tab != tab { continue }
+            return
         }
-        throw Failure(reason: "布局未完成")
+        throw Failure(reason: "布局未完成，等待" + (tab ?? "控制器过渡结束"))
     }
 
     /// 页签位于导航栈中的自定义容器内。与真实工程一致，只通过 UIViewController 的公开
@@ -142,10 +159,11 @@ final class ViewportScene: UIResponder, UIWindowSceneDelegate {
         try check(saved.tab == "guide" && saved.anchor?.count == 24 && saved.anchorY == -16,
                   "嵌套页签保存部分可见的行摘要和负偏移")
         tabs.selectedViewController = other
-        try await settle(host)
+        // 先证明已离开 guide，再且仅调用一次恢复。下一帧回读验证实际落位。
+        try await settle(host, expecting: "overview")
         try check(LoopPosition.restore(saved, in: host) && tabs.selectedViewController === guide,
                   "导航与子容器中的唯一页签可以恢复")
-        try await settle(host)
+        try await settle(host, expecting: "guide")
 
         // 在首行前插入 75 pt 的内容。若仍按旧绝对坐标定位，会误差整整 75 pt。
         row.frame.origin.y += 75
